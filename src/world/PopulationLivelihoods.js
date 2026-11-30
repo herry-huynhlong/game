@@ -4,6 +4,7 @@ import {ITEM_CATALOG} from '../dao/ItemCatalog.ts';
 import {recordLivelihood} from './PopulationLife.js';
 import {commerceProduct} from './CommerceCatalog.js';
 import {martialStockOpen} from './MartialEconomy.js';
+import {migrateShopCapital} from '../dao/ShopCapital.ts';
 
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const recipes={
@@ -37,6 +38,7 @@ export class PopulationLivelihoods {
       }
       this.markets.set(id,{point,shop,title});
     }
+    migrateShopCapital(this.world);
     const forge=this.world.shops.find(s=>s.id==='city-forge');
     if(forge){
       forge.buyPrices.iron_dao??=16;

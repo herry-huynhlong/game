@@ -1,13 +1,17 @@
 import { TRIBULATIONS, beginTribulation, needsTribulation, planTribulation, stepTribulation,
   tribulationLocked, worldMinute } from '../dao/TribulationSystem.ts';
-import { cultivationStats } from '../systems/CultivationSystem.ts';
+import { cultivationStats,cultivationView } from '../systems/CultivationSystem.ts';
 import { cultivationRequired } from '../systems/RealmConfig.ts';
+import { npcCultivationRate } from '../dao/AutonomousNPCSystem.ts';
 import { MeditationSpots } from './MeditationSpots.js';
 import { TribulationVisuals } from './TribulationVisuals.js';
+import { caveDistance,caveOpen } from './UndergroundMaps.js';
 
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const phases={cloud:'BreakthroughPrepare',warning:'BreakthroughPrepare',strike:'CultivationAbsorb',
   success:'BreakthroughSuccess',failure:'BreakthroughFailure'};
+const qiColors={metal:0xeed394,wood:0x9ee1a3,water:0x90d8f6,fire:0xf4ae7e,earth:0xd8bd8d};
+const mineQi=[1.5,2,3,5];
 
 export class WorldCultivation {
   constructor(scene){
@@ -19,19 +23,21 @@ export class WorldCultivation {
     this.aware=new Map();
     this.flashes=new Map();
     this.spots=new MeditationSpots(scene);
+    this.biomes=(scene.map.getObjectLayer('RegionMarkers')?.objects??[]).map(r=>({r,id:scene.prop(r,'regionId')??''}));
     this.isSeated=this.isSeated.bind(this);
     this.sites=[];
     const center=scene.markers.find(m=>m.id==='sect-yard');
     if(center)for(const [dx,dy] of [[84,-116],[-84,-116],[125,0],[-125,0],[160,-125],[-160,-125],[200,100],[-200,100],[260,0],[-260,0]]){
       const p={x:center.x+dx,y:center.y+dy,name:'Thanh Vân Tông'};
-      if(this.spots.safe(p)&&scene.canReachPoint(center,p)&&[[0,0],[22,0],[-22,0],[0,16],[0,-16]].every(([x,y])=>
+      if(this.spots.tribulationSafe(p)&&scene.canReachPoint(center,p)&&[[0,0],[22,0],[-22,0],[0,16],[0,-16]].every(([x,y])=>
         scene.footprintTerrainOpen(p.x+x,p.y+y,9,6)))this.sites.push(p);
     }
-    for(const p of this.spots.spots)if(this.sites.length<12&&center&&distance(p,center)<245&&
+    for(const p of this.spots.tribulationSpots)if(this.sites.length<12&&center&&distance(p,center)<245&&
       this.sites.every(other=>distance(other,p)>58))this.sites.push({...p,name:'Thanh Vân Tông'});
   }
 
   request(npc){
+    if(npc.underground){npc.shortGoal='Đã đủ tu vi, cần lên mặt đất để độ Thiên Kiếp';return true;}
     if(!needsTribulation(npc))return false;
     if(npc.tribulation)return true;
     const radius=TRIBULATIONS[npc.realmIndex].radius;
@@ -55,24 +61,98 @@ export class WorldCultivation {
   }
 
   interrupt(npc){
-    npc.manualMeditation=false;npc.meditationBlockedUntil=worldMinute(this.world)+8;
+    const manual=npc.manualMeditation;
+    npc.manualMeditation=false;
+    if(manual){npc.meditationBlockedUntil=worldMinute(this.world)+8;npc.goalAction='idle';}
     this.spots.release(npc);
     if(npc.tribulation?.phase==='travel')delete npc.tribulation;
     if(tribulationLocked(npc))return;
     if(npc.action==='cultivate'){npc.action='idle';npc.actionProgress=0;}
   }
 
-  toggle(npc){
-    if(!npc?.alive||npc.flight||npc.skyStep||npc.tribulation||this.scene.characterRigPreview?.mount?.attached&&this.scene.characterRigPreview.npc===npc)return false;
-    if(!npc.manualMeditation&&!this.spots.reserve(npc,true)){
-      this.scene.worldPopulationToast('Hãy tìm khoảng đất trống, cách lối đi và cửa ra vào.');
-      return false;
+  localQi(npc,p=npc){
+    const scene=this.scene,d=npc.underground,site=d&&scene.underground?.sites.get(d.siteId);
+    if(site?.kind==='spirit')return {name:site.name,factor:mineQi[site.grade-1]??1.5};
+    if(site)return {name:site.name,factor:site.kind==='auction'?1:1.25};
+    const campus=scene.sectCampus,member=npc.faction==='Thanh Vân Tông';
+    const at=(id,radius)=>{const marker=campus?.site(id);return marker&&distance(p,marker)<=radius;};
+    for(let i=0;i<8;i++){
+      if(member&&at('retreat-seat-'+i,15)&&['elder','sect_leader'].includes(npc.populationRole))return {name:'Động phủ trưởng lão',factor:3};
+      if(member&&at('true-seat-'+i,15)&&['chân_truyền','trưởng_lão','chưởng_môn'].includes(npc.sectRank))return {name:'Tụ Linh Trận',factor:2.5};
+      if(member&&at('inner-seat-'+i,15)&&npc.sectRank!=='ngoại_môn')return {name:'Khu tu luyện nội môn',factor:2};
+      if(member&&at('seat-'+i,15))return {name:'Khu tu luyện ngoại môn',factor:1.5};
     }
-    npc.manualMeditation=!npc.manualMeditation;
-    if(npc.manualMeditation){
-      npc.action=npc.goalAction='cultivate';npc.actionTarget={x:npc.x,y:npc.y};
-      this.scene.heavenActions.stopFishing();
-    }else this.interrupt(npc);
+    const vein=[...(campus?.spiritVeins.sites.values()??[])].find(v=>v.state.discovered&&distance(p,v.point)<72);
+    if(vein)return {name:'Ven '+vein.name,factor:Math.min(1.5,mineQi[vein.grade-1]??1)};
+    if((this.world.environment.timberSources??[]).some(tree=>tree.renewAt===undefined&&distance(p,tree)<66))
+      return {name:'Dưới cổ thụ',factor:1.5};
+    if(scene.flowSprites?.some(f=>f.getData('waterKind')==='shanhe-waterfall'&&distance(p,f)<85)||
+      [[38,0],[-38,0],[0,38],[0,-38]].some(([x,y])=>scene.monsterWater(p.x+x,p.y+y,2,2)))
+      return {name:'Ven mặt nước',factor:1.3};
+    const forest=this.biomes.some(({r,id})=>/forest|outer-wood/.test(id)&&p.x>=r.x&&p.x<=r.x+r.width&&p.y>=r.y&&p.y<=r.y+r.height);
+    if(forest||scene.westWilds?.regionAt(p.x))return {name:'Rừng tự nhiên',factor:1.2};
+    return {name:scene.regionAtPoint(p.x,p.y),factor:1};
+  }
+
+  danger(npc,p){
+    if(this.scene.monsterSafe(p))return false;
+    for(const {actor} of this.scene.groundOccupancy.near(p.x,p.y,86)){
+      if(actor.alive&&actor.species&&(actor.targetNpcId===npc.id||actor.realmIndex>npc.realmIndex)&&
+        distance(actor,p)<86&&this.scene.monsterLine(p,actor))return true;
+    }
+    return false;
+  }
+
+  manualReason(npc){
+    const scene=this.scene,d=npc?.underground;
+    if(!npc?.alive||npc.ascended)return 'Tu sĩ đã tử vong hoặc rời khỏi thế giới.';
+    if(npc.flight||npc.skyStep)return 'Cần hạ xuống mặt đất trước khi đả tọa.';
+    if(npc.tribulation)return 'Đang chuẩn bị hoặc chịu Thiên Kiếp.';
+    if(scene.characterRigPreview?.npc===npc&&(scene.characterRigPreview.mount?.attached||scene.characterRigPreview.mount?.locked))
+      return 'Cần xuống khỏi thú cưỡi.';
+    if(scene.martialCombat?.casts.has(npc.id)||d?.nodeId||d?.auctionSeated||d?.auctionAssist||
+      ['awaiting-rescue','detained'].includes(scene.civic?.state.custody[npc.id]?.status))
+      return 'Hãy kết thúc hành động hiện tại trước khi đả tọa.';
+    if(d){
+      const floor=scene.underground?.sites.get(d.siteId)?.map.floors[d.floor];
+      if(!floor)return 'Đang chuyển bản đồ.';
+      if(!caveOpen(floor,d.x,d.y))return 'Ô hiện tại trong hang không thể đứng.';
+      const beast=scene.underground.state.instances[d.siteId]?.beasts[d.floor];
+      if(d.staggerUntil>scene.underground.now||d.combatUntil>scene.underground.now||
+        beast?.hp>0&&beast.phase!=='BURIED_IDLE'&&caveDistance(d,beast)<4)
+        return 'Đang giao chiến dưới lòng đất.';
+    }else{
+      const combat=npc.combatHealth,now=this.world.environment.faunaClockMs;
+      if(scene.recovery?.engaged.has(npc.id)||now-Math.max(combat?.lastTakenAt??-Infinity,combat?.lastDealtAt??-Infinity)<8000)
+        return 'Đang giao chiến hoặc vừa chịu đòn.';
+      if(npc.wallLevel){
+        if(!scene.ramparts.open(npc.x,npc.y,8,4))return 'Vị trí trên tường thành bị chặn.';
+      }else{
+        const row=Math.floor(npc.y/32),col=Math.floor((npc.x+scene.westOffsetX)/32);
+        if(scene.monsterWater(npc.x,npc.y,8,4)&&!(scene.roadLayer?.data[row]?.[col]?.index>=0))
+          return 'Không thể đả tọa dưới nước.';
+        if(!scene.footprintTerrainOpen(npc.x,npc.y,8,4))return 'Vị trí hiện tại nằm trong vật cản.';
+      }
+    }
+    return '';
+  }
+
+  status(npc){
+    const qi=this.localQi(npc),v=cultivationView(npc),stats=cultivationStats(npc);
+    const gain=npcCultivationRate(npc,qi.factor),regen=stats.mpRegen*qi.factor/40;
+    return `${qi.name} · linh khí ×${qi.factor} · ${v.xp.toFixed(1)}/${v.required} tu vi · +${gain.toFixed(2)} tu vi/phút · ${npc.manualMeditation?`Đang đả tọa · +${regen.toFixed(2)} linh lực/phút`:'Chưa đả tọa'}`;
+  }
+
+  toggle(npc){
+    if(npc?.manualMeditation){this.interrupt(npc);return true;}
+    const reason=this.manualReason(npc);
+    if(reason){this.scene.worldPopulationToast(reason);return false;}
+    this.spots.release(npc);
+    npc.manualMeditation=true;
+    npc.meditationBlockedUntil=worldMinute(this.world);
+    npc.action=npc.goalAction='cultivate';npc.actionTarget={x:npc.x,y:npc.y};
+    npc.actionProgress=0;
+    this.scene.heavenActions.stopFishing();
     return true;
   }
 
@@ -81,11 +161,10 @@ export class WorldCultivation {
     for(const n of this.world.npcs){
       const t=n.tribulation;
       if(n.id!==scene.possessedNpcId)n.manualMeditation=false;
-      if(n.underground){this.spots.release(n);continue;}
-      if(!n.alive||n.goalAction!=='cultivate'||n.flight||t)this.spots.release(n);
+      if(!n.alive||n.ascended||n.underground||n.wallLevel||n.id===scene.possessedNpcId||n.goalAction!=='cultivate'||n.flight||n.skyStep||t)this.spots.release(n);
       if(n.manualMeditation&&!t&&n.alive&&now>=(n.meditationBlockedUntil??0)){
-        // Possession suspends autonomous decisions, while meditation uses the same gain and breakthrough logic.
-        scene.populationSimulation.meditateAtRest(n,this.world.clock.day,this.world.clock.minute);
+        if(this.manualReason(n))this.interrupt(n);
+        else scene.populationSimulation.meditateAtRest(n,this.world.clock.day,this.world.clock.minute);
       }
       if(!t)continue;
       if(t.phase==='travel'){
@@ -162,11 +241,13 @@ export class WorldCultivation {
   }
 
   isSeated(npc){
-    if(!npc.alive||npc.underground||npc.wallLevel||npc.flight||npc.skyStep)return false;
+    if(!npc.alive||npc.underground||npc.flight||npc.skyStep)return false;
+    if(npc.manualMeditation)return true;
+    if(npc.wallLevel)return false;
     if(npc.tribulation&&npc.tribulation.phase!=='travel'||this.guardResting(npc)||this.scene.society?.isSeated(npc))return true;
     return Boolean(npc.meditationSpot&&npc.action==='cultivate'&&npc.goalAction==='cultivate'&&
       worldMinute(this.world)>=(npc.meditationBlockedUntil??0)&&distance(npc,npc.meditationSpot)<=7&&
-      (this.scene.groundOccupancy.bodies.get(npc.id)?.seated||this.spots.open(npc,npc)));
+      (npc.meditationSpot.free||this.scene.groundOccupancy.bodies.get(npc.id)?.seated||this.spots.open(npc,npc)));
   }
 
   poseFor(npc,time){
@@ -185,7 +266,7 @@ export class WorldCultivation {
       rest?'RestIdle':Math.floor(elapsed/1100)%3===2?'CultivationAbsorb':'MeditationIdle':'StandUp');
     const amount=t&&t.phase!=='travel'?1:seated?Math.max(0,Math.min(1,(elapsed-100)/260)):Math.max(0,1-elapsed/360);
     const gesture=seated?this.scene.society?.gesture(npc):undefined;
-    return {name,amount,rest,gesture,breath:gesture?Number(gesture==='nod'):Math.floor(time/420)%3===1?1:0,
+    return {name,amount,rest,gesture,chair:Boolean(this.scene.society?.isSeated(npc)),breath:gesture?Number(gesture==='nod'):Math.floor(time/420)%3===1?1:0,
       shocked:time-(this.flashes.get(npc.id)?.at??-10000)<125};
   }
 
@@ -197,10 +278,11 @@ export class WorldCultivation {
       const actor=this.scene.npcSprites.get(n.id);
       if(!actor||n.x<view.x-175||n.x>view.right+175||n.y<view.y-40||n.y>view.bottom+240)continue;
       const pose=actor.visible&&n.alive?this.poseFor(n,time):null;
-      if(pose?.amount>.7&&!pose.rest&&meditators++<22){
-        g.fillStyle(0x83ecd0,.8);
-        for(let i=0;i<4;i++){
-          const a=time/1150+i*Math.PI*.5;
+      if(pose?.amount>.7&&!pose.rest&&this.isSeated(n)&&meditators++<22){
+        const count=Math.min(7,3+Math.round(this.localQi(n).factor));
+        g.fillStyle(qiColors[n.spiritualRoot]??0x83ecd0,.8);
+        for(let i=0;i<count;i++){
+          const a=time/1150+i*Math.PI*2/count;
           g.fillRect(Math.round(n.x+Math.cos(a)*17),Math.round(n.y-13+Math.sin(a)*6),2,2);
         }
       }

@@ -80,7 +80,8 @@ export const WEST_FAUNA_LOOT:readonly TradeItemId[]=[
   ...FAUNA_IDS.filter(id=>!isEastSpecies(id)&&!BASE_FAUNA_IDS.some(base=>base===id)).flatMap(id=>[...FAUNA_SPECIES[id].loot]),
   'beast_core_foundation','beast_core_gold','beast_core_nascent','eagle_fire_core','python_skin',
 ];
-export const faunaName=(beast:{species:FaunaSpecies;rank?:string})=>beast.species==='eagle'&&beast.rank==='elite'?'Liệt Dương Kim Điêu':FAUNA_SPECIES[beast.species].name;
+export const faunaName=(beast:{species:FaunaSpecies;rank?:string;life?:{evolved?:{name:string}}})=>
+  beast.life?.evolved?.name??(beast.species==='eagle'&&beast.rank==='elite'?'Liệt Dương Kim Điêu':FAUNA_SPECIES[beast.species].name);
 export const faunaBehavior=(species:FaunaSpecies):FaunaBehavior=>{
   const cfg=FAUNA_SPECIES[species];return 'behavior' in cfg?cfg.behavior:'aggressive';
 };

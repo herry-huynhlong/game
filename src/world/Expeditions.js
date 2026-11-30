@@ -1,3 +1,4 @@
+import {declareSilver} from '../dao/SilverLedger.ts';
 import { EconomySystem as Economy } from '../dao/EconomySystem.ts';
 import {resolveDamage} from '../systems/CombatBalance.ts';
 import {faunaStats} from '../dao/MonsterRegistry.ts';
@@ -465,7 +466,9 @@ export class Expeditions {
       if(!carrier||!team.includes(carrier)||!Economy.remove(carrier.inventory,p.item,p.amount)){this.finish(p,'failed');return;}
       if(q.shopId)Economy.add(owner.stock,p.item,p.amount);
       else if(q.kind==='mine'){
-        owner.wealth+=p.amount*this.veins.sites.get(q.siteId).worth;
+        const proceeds=p.amount*this.veins.sites.get(q.siteId).worth;
+        owner.wealth+=proceeds;
+        declareSilver(this.world,'faction:'+owner.id,proceeds,'Quy đổi linh khoáng của đoàn khai thác',p.item);
         this.stat('shipments');
       }else Economy.add(owner.treasury,p.item,p.amount);
     }

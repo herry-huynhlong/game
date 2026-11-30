@@ -119,34 +119,87 @@ export class CivicSystem {
       (faction.leaderId===actor.id||actor.authorityRole==='sect_leader'&&id===this.sect.id||actor===this.master&&id===this.city?.id)));
   }
   name(id){return this.npc(id)?.name??this.world.factions.find(f=>f.id===id)?.name??'Vô chủ';}
-  claim(n,site,holder=n.id){
-    if(!regular(n)||!site||distance(n,site.point)>38||!this.scene.monsterLine(n,site.point)||!site.state.discovered||
-      n.realmIndex<site.grade-1||this.veins.guard(site)||site.state.owner||site.state.controller)return false;
-    if(!this.mayRepresent(n,holder))return false;
+  territory(site){
+    const region=site.region??'';
+    if(region==='city'||region.startsWith('city-'))return this.city?.id;
+    if(region==='sect'||region.startsWith('sect-'))return this.sect?.id;
+    return null;
+  }
+  titleHistory(site,kind,actor,previous){
+    (site.state.claimHistory??=[]).push({kind,actorId:actor?.id??null,at:this.now,
+      previous,owner:site.state.owner??null,controller:site.state.controller??null});
+  }
+  claimReason(n,site,holder=n?.id){
+    if(!site)return 'Linh mạch này chưa được đăng ký.';
+    if(!regular(n))return 'Cần kết thúc hành động hiện tại và đứng trước cửa linh mạch.';
+    if(distance(n,site.point)>38)return 'Hãy đến cách cửa linh mạch tối đa 38 pixel.';
+    if(!this.scene.monsterLine(n,site.point))return 'Đường tới cửa linh mạch bị chắn.';
+    if(site.state.owner)return 'Linh mạch đã có chủ sở hữu.';
+    if(site.state.dispute&&!site.state.dispute.resolvedAt||site.state.controller)return 'Linh mạch đang có người kiểm soát hoặc đang tranh chấp.';
+    if(this.veins.guard(site))return 'Yêu thú hộ mạch đang bảo vệ linh mạch.';
+    if(!this.mayRepresent(n,holder))return 'Bạn không có quyền đại diện cho bên sở hữu này.';
+    const territory=this.territory(site);
+    if(territory&&!this.mayRepresent(n,territory))return 'Linh mạch thuộc lãnh thổ quản lý. Cần người đại diện có thẩm quyền.';
     if(this.world.factions.some(f=>f.id===holder&&f.type==='sect')&&
-      [...this.veins.sites.values()].some(v=>v.grade===site.grade&&v.state.owner===holder))return false;
+      [...this.veins.sites.values()].some(v=>v.grade===site.grade&&v.state.owner===holder))return 'Tông môn đã đăng ký một linh mạch cùng phẩm cấp.';
+    return '';
+  }
+  claim(n,site,holder=n?.id){
+    if(this.claimReason(n,site,holder))return false;
+    this.veins.reveal(site,n);
     const s=site.state;
     s.owner=holder;s.controller=holder;s.claimedAt=this.now;
+    this.titleHistory(site,'claim',n,null);
     this.reputation(n,'trust',2);
     this.event('vein-title:'+site.id,n.name+' xác lập quyền sở hữu '+site.name+'.',n.id,null,[n.id]);
     return true;
   }
+  manageReason(actor,site,manager){
+    if(!site||!this.mayRepresent(actor,site.state.owner))return 'Chỉ chủ sở hữu hoặc người đại diện được giao quản lý.';
+    if(!manager?.alive||actor===manager||(actor.relationships?.[manager.id]??0)<8)
+      return 'Cần chọn NPC còn sống và có quan hệ đủ tốt.';
+    return '';
+  }
   manage(actor,site,manager){
-    if(!actor||!site||!this.mayRepresent(actor,site.state.owner)||!manager?.alive||actor===manager||(actor.relationships?.[manager.id]??0)<8)return false;
+    if(this.manageReason(actor,site,manager))return false;
+    const previous=site.state.manager??null;
     site.state.manager=manager.id;
+    this.titleHistory(site,'manager',actor,previous);
     this.save();
     return true;
   }
+  titleTransfer(actor,site,newHolder,price=0,share=0,consentingBuyerId=null){
+    const s=site?.state,buyer=this.npc(newHolder);
+    if(!s?.owner||!this.mayRepresent(actor,s.owner)||this.activeSite(site.id)||
+      s.dispute&&!s.dispute.resolvedAt||s.controller!==s.owner||!Number.isSafeInteger(price)||price<0||
+      !Number.isInteger(share)||share<0||share>99||newHolder===s.owner||
+      !share&&Object.keys(s.coOwners??{}).length)return false;
+    if(newHolder&&(!buyer?.alive||buyer.id!==consentingBuyerId||this.balance(newHolder)<price)||!newHolder&&(price||share))return false;
+    if(share&&Object.entries(s.coOwners??{}).reduce((sum,[id,pct])=>sum+(id===newHolder?0:pct),share)>=100)return false;
+    const previous=s.owner;
+    if(price){this.money(newHolder,-price);this.money(previous,price);}
+    if(share){s.coOwners??={};s.coOwners[newHolder]=share;}
+    else{ s.owner=s.controller=newHolder??null;delete s.manager;delete s.coOwners; }
+    this.titleHistory(site,share?'share':newHolder?'transfer':'release',actor,previous);
+    this.save();
+    return true;
+  }
+  offerReason(actor,site,terms){
+    if(!actor?.alive||!site?.state.owner||!site.state.discovered)return 'Linh mạch cần có chủ và đã được phát hiện.';
+    if(!this.mayRepresent(actor,site.state.owner)&&site.state.manager!==actor.id)return 'NPC này không có quyền mở hợp đồng.';
+    if(site.state.controller!==site.state.owner||site.state.dispute&&!site.state.dispute.resolvedAt)return 'Mạch đang tranh chấp hoặc chủ chưa kiểm soát được.';
+    if(this.activeSite(site.id))return 'Mạch đang có hợp đồng chưa hoàn tất.';
+    if(!this.hall)return 'Chưa có điểm giao quặng.';
+    const {mode,price,quantity}=terms;
+    if(!Number.isSafeInteger(quantity)||quantity<1||quantity>Math.min(site.state.amount,8))return 'Sản lượng phải từ 1 đến 8 và không vượt trữ lượng.';
+    if(!['wage','share','lease'].includes(mode)||!Number.isSafeInteger(price)||price<=0||
+      mode==='share'&&(price<25||price>75||quantity<2))return 'Mức tiền phải dương. Chia sản lượng cần 25–75% và ít nhất 2 đơn vị.';
+    if(mode==='wage'&&this.balance(site.state.owner)<price)return 'Chủ sở hữu không đủ linh thạch để ký quỹ.';
+    return '';
+  }
   offer(actor,site,terms){
-    if(!actor?.alive||!site||!site.state.owner||!site.state.discovered||site.state.controller!==site.state.owner||
-      (!this.mayRepresent(actor,site.state.owner)&&site.state.manager!==actor.id)||
-      this.activeSite(site.id)||!this.hall||!['wage','share','lease'].includes(terms.mode)||
-      !Number.isSafeInteger(terms.price)||terms.price<0||!Number.isSafeInteger(terms.quantity)||terms.quantity<1||
-      terms.quantity>Math.min(site.state.amount,8))return null;
-    const faction=this.world.factions.find(f=>f.id===site.state.owner);
-    if(faction&&actor.id!==faction.leaderId&&actor!==this.master&&actor.populationRole!=='sect_leader'&&site.state.manager!==actor.id)return null;
+    if(this.offerReason(actor,site,terms))return null;
     const {mode,price,quantity}=terms,employer=site.state.owner;
-    if(mode==='wage'&&price<=0||mode==='share'&&(price<25||price>75||quantity<2)||mode==='lease'&&price<=0)return null;
     const escrow=mode==='wage'?price:0;
     if(escrow&&!this.money(employer,-escrow))return null;
     const id='mining-contract-'+(++this.state.serial);
@@ -191,11 +244,22 @@ export class CivicSystem {
     const workerShare=c.mode==='share'?Math.floor(qty*c.price/100):c.mode==='lease'?qty:0;
     const delivered=qty-workerShare;
     if(delivered&&!Economy.remove(n.inventory,c.item,delivered))return false;
-    if(delivered)Economy.add(owner.items,c.item,delivered);
+    const shares=Object.entries(this.veins?.sites.get(c.siteId)?.state.coOwners??{});
+    let retained=delivered,lease=c.leaseEscrow??0;
+    for(const [id,percent] of shares){
+      const partner=this.purse(id);
+      if(!partner)continue;
+      const ore=Math.min(retained,Math.floor(delivered*percent/100));
+      const cash=Math.min(lease,Math.floor((c.leaseEscrow??0)*percent/100));
+      if(ore)Economy.add(partner.items,c.item,ore);
+      if(cash)this.money(id,cash);
+      retained-=ore;lease-=cash;
+    }
+    if(retained)Economy.add(owner.items,c.item,retained);
     const paid=c.mode==='wage'?Math.floor(c.escrow*qty/c.quantity):0;
     if(paid)this.money(n.id,paid);
     if(c.escrow>paid)this.money(c.employer,c.escrow-paid);
-    if(c.leaseEscrow)this.money(c.employer,c.leaseEscrow);
+    if(lease)this.money(c.employer,lease);
     Object.assign(c,{paid,delivered,workerShare,status:'completed',finished:this.now,escrow:0,leaseEscrow:0});
     this.reputation(n,'trade',3);
     this.reputation(this.npc(c.createdBy),'trade',2);
@@ -236,16 +300,73 @@ export class CivicSystem {
       }
     }
   }
+  defenseFor(actor,site){
+    const s=site.state,owner=this.npc(s.owner),manager=this.npc(s.manager);
+    const faction=this.world.factions.find(f=>f.id===(s.protectionFactionId??s.owner));
+    const helpers=[manager,this.npc(faction?.leaderId),...this.world.npcs.filter(n=>n!==owner&&
+      (matches(n,faction?.id,this.world)||n.id===owner?.mentorId||(owner?.relationships?.[n.id]??0)>=70))];
+    const known=n=>n&&(distance(n,site.point)<155||faction&&matches(n,faction.id,this.world)||actor.relationships?.[n.id]>=24);
+    const guards=[...new Set(helpers)].filter(n=>regular(n)&&n!==actor&&known(n));
+    const base=owner?.alive?riskPower(owner)+(owner.reputation?.good??0)*.12:0;
+    return {owner,guards,power:base+guards.reduce((sum,n)=>sum+riskPower(n)*.35,0)+(this.veins.guard(site)?50:0)};
+  }
   unlawfulControl(actor,site){
     if(!regular(actor)||!site?.state.owner||site.state.dispute&&!site.state.dispute.resolvedAt||this.canMine(actor,site)||
       distance(actor,site.point)>35||!this.scene.monsterLine(actor,site.point))return false;
-    const owner=this.npc(site.state.owner);
+    const {owner,power}=this.defenseFor(actor,site);
+    const greed=actor.traits?.thamLam??0,aggression=actor.traits?.hungHan??0,axes=witnessTraits(actor);
+    if(greed<72||aggression<60||(axes.discipline??45)>77||
+      (actor.relationships?.[owner?.id]??0)>23||riskPower(actor)<power+18+site.grade*3+(this.territory(site)?25:0))return false;
     const c=this.record({id:'seizure:'+site.id+':'+this.now,kind:'seizure',actorId:actor.id,victimId:owner?.id,point:site.point,siteId:site.id,severity:2});
     if(!c)return false;
-    site.state.controller=actor.id;
-    site.state.dispute={caseId:c.id,claimants:[site.state.owner,actor.id],opened:this.now};
+    site.state.dispute={caseId:c.id,claimants:[site.state.owner,actor.id],opened:this.now,
+      contender:actor.id,priorController:site.state.controller??site.state.owner,stage:'challenged',checkAt:this.now+8};
+    this.titleHistory(site,'challenge',actor,site.state.controller);
     this.save();
     return true;
+  }
+  tickDisputes(){
+    for(const site of this.veins.sites.values()){
+      const s=site.state,d=s.dispute;
+      if(!d||d.resolvedAt||this.now<d.checkAt)continue;
+      if(d.stage==='occupied'){
+        const protector=this.defenseFor({},site);
+        const current=this.npc(s.controller);
+        const reclaim=[protector.owner,...protector.guards].find(n=>regular(n)&&distance(n,site.point)<=38&&
+          this.scene.monsterLine(n,site.point)&&(!current?.alive||distance(current,site.point)>120||riskPower(n)>riskPower(current)+18));
+        if(reclaim){
+          if(current?.alive&&distance(current,reclaim)<35&&this.scene.monsterLine(reclaim,current)){
+            this.scene.reportCombat(reclaim.id,current.id,cultivationStats(reclaim).attack,{eventId:d.caseId+':reclaim:'+this.now});
+            if(current.alive&&current.hp>=cultivationStats(current).hpMax*.45){d.checkAt=this.now+10;continue;}
+          }
+          const previous=s.controller;
+          s.controller=s.owner;d.stage='restored';d.resolvedAt=this.now;
+          this.titleHistory(site,'restored',reclaim,previous);
+          this.event(d.caseId+':restored',reclaim.name+' lấy lại quyền kiểm soát '+site.name+'.',reclaim.id,previous,[reclaim.id,previous]);
+        }else d.checkAt=this.now+12;
+        continue;
+      }
+      if(d.stage!=='challenged')continue;
+      const actor=this.npc(d.contender),{owner,guards,power}=this.defenseFor(actor??{},site);
+      const close=n=>regular(n)&&distance(n,site.point)<42&&this.scene.monsterLine(n,site.point);
+      const defender=[owner,...guards].find(n=>close(n)&&n!==actor);
+      if(close(actor)&&defender&&this.scene.monsterLine(actor,defender)){
+        this.scene.reportCombat(actor.id,defender.id,cultivationStats(actor).attack,
+          {eventId:d.caseId+':challenge:'+this.now});
+        if(defender.alive)this.scene.reportCombat(defender.id,actor.id,cultivationStats(defender).attack,
+          {retaliation:true,eventId:d.caseId+':defense:'+this.now});
+      }
+      const retained=!close(actor)||riskPower(actor)<power+18||
+        actor.hp<cultivationStats(actor).hpMax*.35||defender?.alive&&defender.hp>cultivationStats(defender).hpMax*.45;
+      if(!retained){
+        s.controller=actor.id;d.stage='occupied';d.checkAt=this.now+100;
+        this.titleHistory(site,'control',actor,d.priorController);
+      }else{
+        d.stage='retained';d.resolvedAt=this.now;
+        this.titleHistory(site,'retained',actor,d.priorController);
+      }
+      this.save();
+    }
   }
   record(input){
     if(!Object.hasOwn(CRIME_NAMES,input.kind)||!input.id||this.state.cases[input.id])return null;
@@ -315,6 +436,7 @@ export class CivicSystem {
     if(!actor.alive||!victim.alive||!d||v?.siteId!==d.siteId||v.floor!==d.floor)return false;
     const stats=cultivationStats(actor),defense=cultivationStats(victim).defense;
     const damage=resolveDamage(stats.attack*.24,defense,actor,victim,this.scene.damageModifiers?.(actor,victim)).damage;
+    d.combatUntil=v.combatUntil=this.now+4;
     victim.hp=Math.max(0,victim.hp-damage);
     if(!lawful)this.violence({eventId:'mine-assault:'+actor.id+':'+victim.id+':'+this.now,attackerId:actor.id,victimId:victim.id,damage});
     if(!victim.hp){victim.alive=false;victim.deathCause='Giao tranh dưới lòng đất';creditDeath(this.world,victim,'npc-death',victim.deathCause);delete victim.underground;}
@@ -348,6 +470,9 @@ export class CivicSystem {
     return true;
   }
   dispatch(c){
+    if(c.kind==='seizure'&&!this.territory(this.veins.sites.get(c.siteId)??{})){
+      c.state='unresolved';c.result='Ngoài lãnh thổ chấp pháp. Tranh chấp vẫn được ghi nhận.';this.save();return;
+    }
     const ground=this.groundPoint(c);
     const guards=this.world.npcs.filter(n=>n.populationRole==='city_guard'&&!this.busy(n)&&this.scene.canReachPoint(n,ground))
       .sort((a,b)=>distance(a,ground)-distance(b,ground)).slice(0,2);
@@ -368,8 +493,10 @@ export class CivicSystem {
     }
     const site=this.veins.sites.get(c.siteId);
     if(site&&site.state.controller===c.actorId){
+      const previous=site.state.controller;
       site.state.controller=site.state.owner;
       if(site.state.dispute)site.state.dispute.resolvedAt=this.now;
+      this.titleHistory(site,'restored',team[0],previous);
     }
     for(const id of c.responders)this.release(this.npc(id));
     for(const n of team){this.reputation(n,'good',c.severity*2,'qingyun-city');this.reputation(n,'trust',2);}
@@ -537,7 +664,7 @@ export class CivicSystem {
     const roster=this.world.npcs;
     for(const site of this.veins.sites.values()){
       if(!site.state.discovered||site.state.owner||site.state.controller||this.veins.guard(site))continue;
-      const discoverer=roster.find(n=>!this.busy(n)&&n.realmIndex>=site.grade-1&&n.profession==='tu_si'&&
+      const discoverer=roster.find(n=>!this.busy(n)&&n.profession==='tu_si'&&
         distance(n,site.point)<=38&&(n.personalGoal?.id==='vein'||(n.aiProfile?.axes?.ambition??0)>=54));
       if(discoverer)this.claim(discoverer,site);
     }
@@ -547,6 +674,24 @@ export class CivicSystem {
         const trespasser=roster.find(n=>!this.busy(n)&&n.id!==site.state.owner&&n.spiritStones<28&&
           (n.traits?.thamLam??0)>=72&&(n.traits?.hungHan??0)>=60&&distance(n,site.point)<=35);
         if(trespasser&&this.unlawfulControl(trespasser,site)){this.state.lastOffense=this.now;break;}
+      }
+    }
+    if(this.now-(this.state.lastNegotiation??-1440)>=1440){
+      for(const site of this.veins.sites.values()){
+        const s=site.state,owner=this.npc(s.owner);
+        if(!owner?.alive||this.busy(owner)||s.controller!==s.owner||s.dispute&&!s.dispute.resolvedAt||
+          this.activeSite(site.id)||Object.keys(s.coOwners??{}).length||distance(owner,site.point)>85)continue;
+        const price=site.worth*Math.max(2,s.amount);
+        const buyer=roster.find(n=>n!==owner&&!this.busy(n)&&n.profession==='tu_si'&&n.realmIndex>=site.grade-1&&
+          n.spiritStones>=price+12&&(witnessTraits(n).ambition??0)>=62&&(n.relationships?.[owner.id]??0)>=20&&
+          distance(n,site.point)<=75&&distance(n,owner)<=60&&this.scene.monsterLine(n,owner));
+        if(!buyer)continue;
+        const share=owner.spiritStones<18?0:25;
+        if(!this.titleTransfer(owner,site,buyer.id,share?Math.max(1,Math.floor(price*share/100)):price,share,buyer.id))continue;
+        this.state.lastNegotiation=this.now;
+        this.event('vein-deal:'+site.id+':'+this.now,owner.name+(share?' chia quyền sở hữu ':' chuyển nhượng ')+site.name+' cho '+buyer.name+'.',
+          owner.id,buyer.id,[owner.id,buyer.id]);
+        break;
       }
     }
     for(const site of this.veins.sites.values()){
@@ -562,7 +707,7 @@ export class CivicSystem {
   tick(){
     if(this.now<(this.next??0))return;
     this.next=this.now+3;
-    this.tickCases();this.tickContracts();
+    this.tickDisputes();this.tickCases();this.tickContracts();
     if(Math.floor(this.now/31)!==this.lastOpportunity){
       this.lastOpportunity=Math.floor(this.now/31);
       this.opportunities();

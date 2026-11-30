@@ -56,9 +56,11 @@ export class UndergroundView {
     }
     const head=this.system.world.clock.paused?5:Math.floor(this.system.scene.time.now/105)%6;
     renderer.workPose=npc.action==='work'&&d.nodeId?{x:[0,1,3,4,3,1][head],y:[0,-5,-9,4,3,1][head],bend:[0,0,1,3,2,1][head]}:null;
-    renderer.meditation=d.auctionSeated?{amount:1,name:'Seated',breath:false}:null;
     const at=this.system.scene.time.now,elapsed=Math.min(130,at-(entry.paintedAt??at-90));
     entry.paintedAt=at;
+    const seated=d.auctionSeated||npc.action==='cultivate';
+    const amount=entry.seatAmount=Math.min(1,Math.max(0,(entry.seatAmount??0)+(seated?1:-1)*elapsed/260));
+    renderer.meditation=amount?{amount,name:seated?'MeditationIdle':'StandUp',chair:Boolean(d.auctionSeated),breath:seated&&Math.floor(at/420)%3===1}:null;
     renderer.advance(elapsed,npc.action==='travel'?'walk':'idle',d.facing,npc.action==='travel'?9:0);
     applyProfession(renderer,npc,npc.action==='work'&&d.nodeId?12:null);
     g.save();g.translate(x,y);g.scale(.36,.36);
@@ -79,17 +81,21 @@ export class UndergroundView {
     this.panel.className='underground-world';this.panel.hidden=true;
     this.panel.innerHTML=`<canvas class="cave-world" aria-label="Địa Mạch Thế Giới"></canvas>
       <header><b data-place></b><nav><select data-speed aria-label="Tốc độ thời gian trong mỏ"><option value="0">Dừng</option><option value="1">×1</option><option value="2">×2</option><option value="4">×4</option></select>
-      <button data-up>Tầng trên</button><button data-down>Tầng dưới</button><button data-close>Về mặt đất</button></nav></header>
+      <button data-up>Tầng trên</button><button data-down>Tầng dưới</button><button data-meditate hidden>Đả tọa</button><button data-close>Về mặt đất</button></nav></header>
       <div class="cave-overview"><canvas width="162" height="162" aria-label="Bản đồ tổng quan của tầng"></canvas>
       <div><button data-fit>Toàn tầng</button><button data-focus>Về cửa</button></div></div>
       <aside hidden><button data-clear aria-label="Đóng giám định">×</button><h2>Thiên Đạo Giám Định</h2><strong></strong><dl></dl>
       <button data-follow hidden>Theo dõi</button><button data-gift hidden>Ban thưởng</button><button data-local-action hidden></button></aside>
-      <footer><span data-stats></span><span data-hint></span></footer>`;
+      <footer><span data-stats></span><span data-cultivation hidden></span><span data-hint></span></footer>`;
     this.canvas=this.panel.querySelector('.cave-world');this.minimap=this.panel.querySelector('.cave-overview canvas');
     this.info=this.panel.querySelector('aside');this.ctx=this.canvas.getContext('2d',{alpha:false});
     this.el=name=>this.panel.querySelector('[data-'+name+']');
     this.el('speed').onchange=()=>{const select=document.getElementById('world-clock-speed');select.value=this.el('speed').value;select.dispatchEvent(new Event('change'));};
     this.el('close').onclick=()=>this.hide();
+    this.el('meditate').onclick=()=>{
+      const scene=system.scene,npc=scene.scheduler.byId.get(scene.possessedNpcId)?.npc;
+      if(npc?.underground?.siteId===this.id&&scene.cultivation.toggle(npc)){this.dirty=true;system.save();this.render();}
+    };
     this.el('local-action').onclick=()=>this.localAction?.();
     this.el('up').onclick=()=>this.show(this.id,this.level-1);
     this.el('down').onclick=()=>this.show(this.id,this.level+1);
@@ -312,6 +318,12 @@ export class UndergroundView {
     const isAnimating=this.zoom>=.56&&[...poses.values()].some(p=>p.animating);
     const tools=this.zoom>=.56&&!clock.paused&&residents.some(n=>n.action==='work');
     const tracked=system.scene.scheduler.byId.get(this.controlled?system.scene.possessedNpcId:this.follow)?.npc;
+    const meditator=this.controlled&&tracked?.underground?.siteId===this.id?tracked:null;
+    this.el('meditate').hidden=this.el('cultivation').hidden=!meditator;
+    if(meditator){
+      const label=meditator.manualMeditation?'Thu công':'Đả tọa';
+      if(this.el('meditate').textContent!==label)this.el('meditate').textContent=label;
+    }
     if(tracked?.underground?.siteId===this.id){
       const d=tracked.underground;
       if(d.floor!==this.level){const id=this.follow;this.show(this.id,d.floor,this.controlled);this.follow=id;return;}
@@ -324,6 +336,7 @@ export class UndergroundView {
     if(!this.dirty&&!isAnimating&&status===this.signature&&!this.wasAnimating)return;
     this.wasAnimating=isAnimating;
     this.signature=status;this.dirty=false;
+    if(meditator)this.el('cultivation').textContent=system.scene.cultivation.status(meditator);
     const z=this.zoom;
     const clamp=(p,max,half)=>half*2>=max?max/2:Math.max(half,Math.min(max-half,p));
     const cx=clamp(this.center.x,floor.width*tile,W/(2*z)),cy=clamp(this.center.y,floor.height*tile,H/(2*z));
@@ -385,6 +398,14 @@ export class UndergroundView {
       if(!this.paintCharacter(n,g,x,y+4)){
         const f=system.scene.npcSprites.get(n.id)?.frame;
         if(f)g.drawImage(f.source.image,f.cutX,f.cutY,f.cutWidth,f.cutHeight,x-12,y-26,24,28);
+      }
+      if(n.action==='cultivate'){
+        const colors={metal:'#eed394',wood:'#9ee1a3',water:'#90d8f6',fire:'#f4ae7e',earth:'#d8bd8d'};
+        const count=Math.min(7,3+Math.round(system.scene.cultivation.localQi(n).factor));
+        for(let i=0;i<count;i++){
+          const phase=at/850+i*Math.PI*2/count;
+          rect(g,x+Math.round(Math.cos(phase)*12),y-9+Math.round(Math.sin(phase)*5),2,2,colors[n.spiritualRoot]??'#83ecd0');
+        }
       }
       const quote=n.underground.auctionSpeech;
       const venue=floor.auction&&system.scene.weeklyAuction;

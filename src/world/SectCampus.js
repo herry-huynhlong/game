@@ -556,7 +556,6 @@ export class SectCampus {
           this.scene.spawnWeaponFx('jian','up',n.x,n.y-20);
         }
       }
-      if(key==='array'&&n.realmIndex<2&&this.scene.cultivation.isSeated(n))addCultivationXp(n,1);
       const teacher=this.site('teaching');
       const taught=key==='lesson'&&teacher&&this.world.npcs.some(t=>t.decisionSlot===PREFIX+'teaching'&&distance(t,teacher)<15);
       if((key==='library'||taught)&&n.technique&&n.techniqueProgress){
@@ -569,8 +568,9 @@ export class SectCampus {
     const alchemist=this.world.npcs.find(n=>this.staff.get(n.id)==='alchemy');
     const canBrew=alchemist&&this.civilian(alchemist)&&alchemist.decisionSlot===PREFIX+'alchemy'&&distance(alchemist,this.site('alchemy'))<=15;
     const at=this.now(),shop=this.world.shops.find(s=>s.id===SECT_SHOP);
-    if(shop&&shop.cash>75&&this.state.lastRemittance!==this.world.clock.day){
-      const surplus=shop.cash-65;shop.cash-=surplus;this.vault.wealth+=surplus;
+    const reserve=Math.max(65,(shop?.business?.reserve??0)*2);
+    if(shop&&shop.cash>reserve+10&&this.state.lastRemittance!==this.world.clock.day){
+      const surplus=shop.cash-reserve;shop.cash-=surplus;this.vault.wealth+=surplus;
       this.state.lastRemittance=this.world.clock.day;this.transfer('inbound','spiritStones',surplus);
     }
     if(canBrew&&!this.state.batch){

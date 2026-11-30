@@ -41,7 +41,7 @@ function mountWorldPage(archive){
   <dl></dl><h3>Sự kiện gần đây</h3><p data-divine-empty hidden>Chưa ghi nhận biến động Thần Lực.</p><ol></ol>
  </section>
  <section id="heaven-shop" class="drawer" hidden><header><b>Thiên Đạo Thương Điếm</b><button data-close-heaven aria-label="Đóng">×</button></header>
- <p data-heaven-power></p><nav aria-label="Mục cửa hàng"><button data-heaven-tab="goods">Vật phẩm</button><button data-heaven-tab="skills">Công pháp / Võ kỹ</button><button data-heaven-tab="arms">Vũ khí / Trang bị</button><button data-heaven-tab="vault">Kho Thiên Đạo</button><button data-heaven-tab="gift">Ban thưởng</button><button data-heaven-tab="opportunity">Tạo cơ duyên</button></nav>
+ <p data-heaven-power></p><nav aria-label="Mục cửa hàng"><button data-heaven-tab="goods">Vật phẩm</button><button data-heaven-tab="skills">Công pháp / Võ kỹ</button><button data-heaven-tab="arms">Vũ khí / Trang bị</button><button data-heaven-tab="vault">Kho Thiên Đạo</button><button data-heaven-tab="gift">Ban thưởng</button><button data-heaven-tab="opportunity">Tạo cơ duyên</button><button data-heaven-tab="silver">Thiên Hạ Tài Vận</button></nav>
  <div data-heaven-list></div><p role="status"></p></section>
  <section id="world-roster-panel" class="drawer roster-drawer" hidden><header><b>Cư dân Thanh Vân</b><button data-close-drawer>×</button></header><input id="roster-search" placeholder="Tìm tên, nghề nghiệp…" autocomplete="off"><div id="roster-count" class="roster-count">Đang tải cư dân</div><div id="roster-list" class="roster-list"></div></section>
  <div id="world-help">Kéo bản đồ · lăn chuột để phóng · nhấp đối tượng để xem thông tin</div></main>

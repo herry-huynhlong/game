@@ -107,23 +107,46 @@ export class UndergroundSystem {
       visited:Boolean(state?.visited)};
   }
 
-  canEnter(npc,site,job){
-    return Boolean(site&&npc.alive&&!npc.underground&&!npc.tribulation&&!npc.wallLevel&&!npc.flight&&!npc.skyStep&&
-      (site.kind==='auction'?this.scene.weeklyAuction?.access(npc,job):
-        this.scene.civic?.undergroundAccess(npc,site,job)||site.kind==='iron'||this.veins.authorized(npc,site)&&site.state.discovered&&!this.veins.guard(site)));
+  entryReason(npc,site,job){
+    if(!site?.map.floors[0])return 'Bản đồ dưới lòng đất chưa được đăng ký.';
+    if(!npc?.alive||npc.underground||npc.tribulation||npc.wallLevel||npc.flight||npc.skyStep)
+      return 'Cần đứng trên mặt đất và kết thúc hành động hiện tại.';
+    if(site.kind==='auction')return this.scene.weeklyAuction?.access(npc,job)?'':'Chưa có quyền vào Vạn Bảo Lâu.';
+    if(this.scene.civic?.undergroundAccess(npc,site,job))return '';
+    if(site.kind==='spirit'&&this.veins.guard(site))return 'Yêu thú hộ mạch đang canh cửa.';
+    return '';
+  }
+  canEnter(npc,site,job){return !this.entryReason(npc,site,job);}
+  entrancePath(npc,site,radius){
+    return groundDistance(npc,site.point)<=radius&&this.scene.monsterLine(npc,site.point)&&
+      this.scene.footprintTerrainOpen(npc.x,npc.y,8,4);
+  }
+  enterPossessed(npc,site){
+    const reason=this.entryReason(npc,site)||
+      (groundDistance(npc,site.point)>38?'Hãy đến cách cửa linh mạch tối đa 38 pixel.':
+        !this.entrancePath(npc,site,38)?'Đường tới cửa linh mạch đang bị vật cản chắn.':'');
+    if(reason){this.scene.worldPopulationToast(reason);return false;}
+    if(!this.enter([npc],site,null,38)){
+      this.scene.worldPopulationToast('Lối xuống đang có người đứng kín. Hãy thử lại sau.');
+      return false;
+    }
+    this.view.show(site.id,0,true);
+    return true;
   }
   canPlaceOpportunity(site){return site.kind==='iron'||site.kind==='spirit'&&Boolean(site.state.discovered);}
 
   enter(team,site,job=null,radius=34){
     const arrivals=site?.entrySlots??entrySlots;
-    if(!team.length||team.length>arrivals.length||!team.every(n=>this.canEnter(n,site,job)&&groundDistance(n,site.point)<=radius))return false;
+    if(!team.length||team.length>arrivals.length||!team.every(n=>this.canEnter(n,site,job)&&
+      (job?groundDistance(n,site.point)<=radius:this.entrancePath(n,site,radius))))return false;
     const floor=site.map.floors[0];
     const occupied=new Set(this.world.npcs.filter(n=>n.alive&&n.underground?.siteId===site.id&&n.underground.floor===0)
       .map(n=>caveCell(floor,n.underground)));
-    const slots=arrivals.filter(p=>!occupied.has(caveCell(floor,p)));
+    const slots=arrivals.filter(p=>caveOpen(floor,p.x,p.y)&&!occupied.has(caveCell(floor,p)));
     if(slots.length<team.length)return false;
     this.instance(site).visited=true;
     for(const [index,n] of team.entries()){
+      if(site.kind==='spirit')this.veins.reveal(site,n);
       this.scene.cultivation?.interrupt(n);
       n.faunaHuntTargetId=undefined;
       this.scene.workstations?.release(n.id);
@@ -141,10 +164,10 @@ export class UndergroundSystem {
   }
 
   enterNearby(npc){
-    const target=[...this.sites.values()].find(site=>site.kind!=='auction'&&groundDistance(npc,site.point)<=32);
+    const target=[...this.sites.values()].filter(site=>site.kind!=='auction'&&groundDistance(npc,site.point)<=38)
+      .sort((a,b)=>groundDistance(npc,a.point)-groundDistance(npc,b.point))[0];
     if(!target)return false;
-    if(!this.enter([npc],target))this.scene.worldPopulationToast('Cửa mỏ chưa mở, đang có yêu thú canh giữ hoặc thân phận chưa phù hợp.');
-    else this.view.show(target.id,0);
+    this.enterPossessed(npc,target);
     return true;
   }
 
@@ -152,8 +175,14 @@ export class UndergroundSystem {
     const anchor=[site.kind==='auction'?{x:site.point.x,y:site.point.y}:{x:npc.x,y:npc.y},...[16,24,32].flatMap(r=>[[r,0],[-r,0],[0,r],[0,-r]].map(([x,y])=>({x:site.point.x+x,y:site.point.y+y})))].find(p=>
       this.scene.groundPositionOpen(npc,p.x,p.y)&&this.scene.canReachPoint(site.point,p));
     if(!anchor)return false;
+    if(npc.manualMeditation)this.scene.cultivation.interrupt(npc);
     Object.assign(npc,anchor);
     delete npc.underground;
+    if(npc.mineVisit){
+      const started=npc.mineVisit.started;
+      this.finishVisit(npc);
+      this.scene.civic.event('mine-visit:exit:'+npc.id+':'+started,npc.name+' đã rời '+site.name+'.',npc.id,null,[npc.id]);
+    }
     if(site.kind==='auction')this.scene.weeklyAuction?.clearRoute(npc);
     this.routes.delete(npc.id);
     npc.action='idle';
@@ -205,6 +234,7 @@ export class UndergroundSystem {
     const positions=[portal,{x:portal.x,y:portal.y-1},{x:portal.x,y:portal.y+1}];
     const arrival=positions.find(p=>caveOpen(floor,p.x,p.y)&&!this.world.npcs.some(n=>n!==npc&&n.alive&&n.underground?.siteId===site.id&&n.underground.floor===next&&!caveDistance(p,n.underground)));
     if(!arrival)return false;
+    if(npc.manualMeditation)this.scene.cultivation.interrupt(npc);
     Object.assign(d,arrival,{floor:next});
     this.routes.delete(npc.id);
     this.save();
@@ -215,9 +245,90 @@ export class UndergroundSystem {
     const site=this.sites.get(siteId);
     if(!site)return false;
     if(npc.underground)return true;
-    if(this.canEnter(npc,site)&&site.state.amount>0&&npc.hp>cultivationStats(npc).hpMax*.5){
+    if(this.canEnter(npc,site)&&(site.kind!=='spirit'||this.veins.authorized(npc,site))&&site.state.amount>0&&npc.hp>cultivationStats(npc).hpMax*.5){
       this.campus.move(npc,site.point,'mine','work');
       this.enter([npc],site,{type:'order',id:order.id});
+    }
+    return true;
+  }
+
+  visitNearbyMines(){
+    const {scene,world}=this;
+    let active=0;
+    for(const n of world.npcs){
+      const visit=n.mineVisit;
+      if(!visit)continue;
+      active++;
+      if(n.underground)continue;
+      const site=this.sites.get(visit.siteId);
+      if(!n.alive||n.id===scene.possessedNpcId||!site||this.now>=visit.deadline||
+        n.hunger>=66||n.fatigue>=74||n.faunaHuntTargetId||n.lawResponse||n.convalescence||
+        n.decisionSlot!=='civic:mine-visit'){
+        this.finishVisit(n);continue;
+      }
+      if(this.entrancePath(n,site,38)&&this.enter([n],site,{type:'visit',purpose:visit.purpose},38))
+        scene.civic.event('mine-visit:enter:'+n.id+':'+visit.started,n.name+' đã đi vào '+site.name+'.',n.id,null,[n.id]);
+    }
+    if(active>=4||this.now<(this.nextVisit??0))return;
+    this.nextVisit=this.now+23;
+    if(world.clock.minute<360||world.clock.minute>=1200)return;
+    const candidates=world.npcs.filter(n=>n.profession==='tu_si'&&!n.minor&&!n.mineVisit&&
+      this.now>=(n.mineVisitAfter??0)&&!scene.civic.busy(n)&&['idle','cultivate','rest','socialize'].includes(n.goalAction)&&
+      n.hunger<60&&n.fatigue<66&&n.hp>=cultivationStats(n).hpMax*.6&&
+      (n.goalAction==='cultivate'||(n.aiProfile?.axes?.ambition??0)>57));
+    const sites=[...this.sites.values()].filter(site=>site.kind==='spirit'&&!this.veins.guard(site));
+    const choices=[];
+    for(const n of candidates)for(const site of sites){
+      const range=groundDistance(n,site.point);
+      if(range>(n.populationRole==='independent_cultivator'?720:470))continue;
+      const owns=site.state.owner===n.id||site.state.manager===n.id;
+      const purpose=owns?'survey':n.goalAction==='cultivate'?'cultivate':'explore';
+      choices.push({n,site,purpose,score:range-(owns?60:0)-(purpose==='cultivate'?site.grade*20:0)});
+    }
+    const choice=choices.sort((a,b)=>a.score-b.score).find(({n,site})=>
+      !scene.cultivation.danger(n,site.point)&&scene.canReachPoint(n,site.point));
+    if(!choice)return;
+    const {n,site,purpose}=choice;
+    n.mineVisit={siteId:site.id,purpose,started:this.now,deadline:this.now+160};
+    scene.cultivation.spots.release(n);
+    scene.civic.mark(n,site.point,'mine-visit');
+    n.shortGoal='Tiến đến cửa '+site.name;
+    this.save();
+  }
+
+  finishVisit(npc){
+    if(!npc.mineVisit)return;
+    delete npc.mineVisit;
+    npc.mineVisitAfter=this.now+200+(npc.aiProfile?.seed??0)%80;
+    if(npc.decisionSlot==='civic:mine-visit')this.scene.civic.release(npc);
+  }
+
+  runVisit(npc,site){
+    const d=npc.underground,floor=site.map.floors[d.floor],purpose=d.job.purpose;
+    const end=d.visitUntil??=this.now+55;
+    if(this.now>=end||npc.hunger>=68||npc.fatigue>=74||npc.hp<cultivationStats(npc).hpMax*.52||
+      this.scene.cultivation.manualReason(npc)){
+      d.returning=true;return false;
+    }
+    if(!d.visitTarget){
+      const occupied=this.blocked(npc);
+      const points=purpose==='cultivate'?floor.props.filter(p=>p.kind==='camp'):[...site.map.nodes.filter(n=>n.level===d.floor),...floor.props.filter(p=>p.kind==='camp')];
+      const nearby=[...points,{x:7,y:8},{x:6,y:7},{x:6,y:9}]
+        .flatMap(p=>[[0,0],[1,0],[-1,0],[0,1],[0,-1]].map(([x,y])=>({x:p.x+x,y:p.y+y})))
+        .filter(p=>caveOpen(floor,p.x,p.y)&&!occupied.has(caveCell(floor,p))&&
+          caveDistance(p,floor.entry)>=4&&caveDistance(d,p)<=35&&(!floor.lair||caveDistance(p,floor.lair)>floor.lair.radius+3));
+      d.visitTarget=nearby.sort((a,b)=>caveDistance(d,a)-caveDistance(d,b)).find(p=>caveRoute(floor,d,p,occupied));
+      if(!d.visitTarget){d.returning=true;return false;}
+    }
+    if(caveDistance(d,d.visitTarget)){this.move(npc,d.visitTarget,floor);return true;}
+    if(purpose==='cultivate'){
+      npc.action=npc.goalAction='cultivate';
+      npc.shortGoal='Đả tọa hấp thu linh khí dưới mạch';
+      this.scene.populationSimulation.meditateAtRest(npc,this.world.clock.day,this.world.clock.minute);
+    }else{
+      npc.action='idle';
+      npc.shortGoal=purpose==='survey'?'Kiểm tra trữ lượng linh mạch':'Khảo sát đường hầm';
+      d.returning=true;
     }
     return true;
   }
@@ -340,6 +451,7 @@ export class UndergroundSystem {
   }
 
   tick(){
+    this.visitNearbyMines();
     const active=new Map();
     for(const npc of this.world.npcs){
       const d=npc.underground;
@@ -365,6 +477,10 @@ export class UndergroundSystem {
         const status=this.scene.civic?.state.custody[npc.id]?.status;
         if(status==='awaiting-rescue'||status==='detained'){npc.action='idle';continue;}
         if(['law','warrant'].includes(d.job?.type)&&!d.returning&&this.scene.civic?.advanceUnderground(npc,site,d.job))continue;
+        if(d.job?.type==='visit'){
+          if(d.returning||!this.runVisit(npc,site))this.returnToEntry(npc,site);
+          continue;
+        }
         if(!d.returning&&d.job?.type==='explore'&&npc.hp>cultivationStats(npc).hpMax*.36&&this.explore(npc,site,d))continue;
         if(!d.returning&&order&&this.restWorker(npc,site,d))continue;
         const party=d.job?.type==='party'&&this.scene.expeditions.state.parties.find(p=>p.id===d.job.id&&p.phase==='field');
@@ -427,6 +543,8 @@ export class UndergroundSystem {
           const attackTargets=beast.species===5?npcs.filter(n=>n.underground&&caveDistance(n.underground,beast)<=2):[target];
           for(const rival of attackTargets){
             const defense=cultivationStats(rival).defense;
+            rival.underground.combatUntil=this.now+4;
+            if(rival.manualMeditation)this.scene.cultivation.interrupt(rival);
             rival.hp=Math.max(0,rival.hp-resolveDamage(stats.attack,defense,stats.rank,rival,this.scene.damageModifiers(beast,rival)).damage);
             if(beast.species===1){rival.underground.venomUntil=this.now+8;rival.underground.venomTick=this.now+2;}
             if(beast.species===2)rival.underground.staggerUntil=this.now+2;
@@ -520,6 +638,10 @@ export class UndergroundSystem {
       return false;
     }
     if(!state.stock[node.id]){this.scene.worldPopulationToast('Điểm khai thác đã cạn.');return true;}
+    if(site.kind==='spirit'&&!this.veins.authorized(npc,site)){
+      this.scene.worldPopulationToast(npc.realmIndex<site.grade-1?'Cảnh giới chưa đủ để khai thác phẩm cấp này.':'NPC chưa được cấp quyền khai thác mạch này.');
+      return true;
+    }
     if(this.world.clock.paused)return true;
     if(this.world.npcs.some(n=>n!==npc&&n.alive&&n.underground?.siteId===site.id&&n.underground.nodeId===node.id)){
       this.scene.worldPopulationToast('Cụm khoáng đang có người khai thác.');return true;
@@ -535,8 +657,11 @@ export class UndergroundSystem {
     this.view.show(site.id,d.floor,true);
     if(justDown(keys.ESC)){this.view.hide();this.scene.endPossession();return;}
     if(['awaiting-rescue','detained'].includes(this.scene.civic?.state.custody[npc.id]?.status))return;
-    if(justDown(keys.E)){this.interact(npc,site,state,down('SHIFT')?'deposit':null);return;}
-    if(justDown(keys.R)){this.interact(npc,site,state,'withdraw');return;}
+    const interact=justDown(keys.E),withdraw=justDown(keys.R);
+    if(interact||withdraw){
+      if(npc.manualMeditation)this.scene.cultivation.interrupt(npc);
+      this.interact(npc,site,state,withdraw?'withdraw':down('SHIFT')?'deposit':null);return;
+    }
     const dx=Number(down('D','RIGHT'))-Number(down('A','LEFT'));
     const dy=Number(down('S','DOWN'))-Number(down('W','UP'));
     if(dx||dy){delete d.auctionAssist;delete d.auctionSeated;}
@@ -544,6 +669,7 @@ export class UndergroundSystem {
     if(!this.inputDelay&&(dx||dy)&&this.now>=(d.staggerUntil??0)){
       const step={x:d.x+dx,y:d.y+(dx?0:dy)},floor=site.map.floors[d.floor];
       if(caveOpen(floor,step.x,step.y)&&!this.blocked(npc).has(caveCell(floor,step))){
+        if(npc.manualMeditation)this.scene.cultivation.interrupt(npc);
         this.walk(d,step);
         delete d.nodeId;
         delete d.workAt;
@@ -568,6 +694,8 @@ export class UndergroundSystem {
         this.scene.civic?.undergroundStrike(npc,target);
       }else if(beast&&caveDistance(beast,d)<=1)this.hit(state,beast,npc,d.floor);
       else return;
+      if(npc.manualMeditation)this.scene.cultivation.interrupt(npc);
+      d.combatUntil=this.now+4;
       d.attackAt=this.now+3;npc.action='fight';
     }
   }

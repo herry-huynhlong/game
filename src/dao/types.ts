@@ -35,7 +35,7 @@ export interface SkyStepSave {
 }
 export interface MarketVisitSave {
   shopId:string; side:'buy'|'sell'; itemId:TradeItemId; count:number; expiresAt:number;
-  repaths?:number; avoidSlot?:{x:number;y:number};
+  repaths?:number; avoidSlot?:{x:number;y:number}; longJourney?:boolean;
 }
 export interface SimNPC {
   meditationBreakUntil?:number;
@@ -64,6 +64,8 @@ export interface SimNPC {
   spawnRegionId?:string;workplaceId?:string;stallId?:string;guardPostId?:string;workPosition?:{x:number;y:number};patrolPoints?:{x:number;y:number}[];patrolIndex?:number;pathBlocked?:boolean;lawResponse?:{incidentId:string;status:'responding'|'at-scene';targetId:string;returnTarget?:{x:number;y:number}};
   activeHeavenSkill?:string|null; heavenSkillReadyAt?:number; heavenGuardUntil?:number;
   combatHealth?:CombatHealthSave;convalescence?:{phase:'escaping'|'resting';shelter?:MonsterPoint;nextSearchAt?:number};
+  knowledge?:import('./LivingKnowledge').LivingKnowledge;
+  herbSurvey?:{x:number;y:number;until:number}; herbSaleUntil?:number;
   assignedResourceNodeId?:string;resourceRouteCooldown?:{nodeId:string;until:number};faunaHuntTargetId?:string;faunaHuntLimitDay?:number;faunaHuntsToday?:number;professionTask?:{kind:'repair'|'herb-gather';targetId:string;state:'seeking'|'travelling'|'working'|'blocked';lastReason?:string;inventoryBefore?:number};
 }
 export type NPCCultivation = Pick<CultivationSave,'realmIndex'|'realmLevel'|'xp'|'spiritualRoot'|'technique'|'techniqueMastery'|'techniqueProgress'>;
@@ -79,7 +81,7 @@ export interface BeastSiegeSave { id:string; day:number; remaining:number; remai
 export type WestFaunaLoot='wood_heart'|'millennial_wood'|'flower_stamen'|'blood_vine'|'centipede_sac'|'python_skin'|'eagle_feather'|'eagle_flame_feather'|'eagle_talon'|'eagle_fire_core'|'stag_antler'|'ancient_wood_marrow'|'beast_core_foundation'|'beast_core_gold'|'beast_core_nascent';
 export type TradeItemId='spirit_stone_low'|'spirit_stone_middle'|'spirit_stone_high'|'spirit_stone_supreme'|WestTreasureId|WestFaunaLoot|'ration'|'rice_seed'|'wood'|'iron_ore'|'spirit_herb'|'wolf_pelt'|'wolf_fang'|'demon_core'|'deer_meat'|'scorpion_venom'|'snake_skin'|'boar_tusk'|'crimson_plate'|'toad_sac'|'jade_venom'|'elite_beast_core'|'qi_pill'|'healing_pill'|'iron_sword'|'iron_dao'|'mortal_gift_sword'|'qingfeng_sword';
 export type MarketStock = WeaponStack & {itemId:TradeItemId};
-export interface ShopSave { id:string; name:string; ownerId:string; areaId:string; openHour:number; closeHour:number; cash:number; stock:MarketStock[]; buyPrices:Partial<Record<TradeItemId,number>>; sellPrices:Partial<Record<TradeItemId,number>>; healingBrewDay?:number; nextQiBrewAt?:number; }
+export interface ShopSave { business?:import('./ShopCapital').ShopBusiness; id:string; name:string; ownerId:string; areaId:string; openHour:number; closeHour:number; cash:number; stock:MarketStock[]; buyPrices:Partial<Record<TradeItemId,number>>; sellPrices:Partial<Record<TradeItemId,number>>; healingBrewDay?:number; nextQiBrewAt?:number; }
 export interface TradeRecord { id:string; day:number; minute:number; buyerId:string; sellerId:string; shopId?:string; itemId:TradeItemId; count:number; unitPrice:number; }
 export interface FactionSave { id:string; name:string; type:'city'|'sect'|'village'|'guild'; leaderId:string|null; memberIds:string[]; areaId:string; treasury:MarketStock[]; wealth:number; relations:Record<string,number>; security:number; reputation:number; power:number; territory:string[]; }
 export interface SettlementSave { id:string; name:string; populationLimit:number; food:number; materials:MarketStock[]; security:number; guardCaptainId:string|null; lastSiegeDay:number; cityMasterId?:string; }
@@ -103,12 +105,14 @@ export interface SpiritTreeSave {age:number;qi:number;species:FaunaSpecies;nextQ
 export interface FlowerFormSave {phase:'rooted'|'alert'|'waking'|'mobile'|'returning'|'rooting';at:number;}
 export interface FaunaRecoverySave {phase:'returning'|'waiting'|'restoring'|'resting';at:number;goal:MonsterPoint;retryAt?:number;}
 export interface FaunaSave {qualityTier?:number;altitude?:number;combatHealth?:CombatHealthSave;recovery?:FaunaRecoverySave;targetSeenAt?:number;habitatRevision?:number;patrolRadius?:number;leashRadius?:number;qi?:number;qiAt?:number;flower?:FlowerFormSave;healSpent?:number;injuredUntil?:number;hasteUntil?:number;growth?:SpiritTreeSave;realmIndex?:number;realmLevel?:number;id:string;species:FaunaSpecies;rank:MonsterRank;x:number;y:number;hp:number;maxHp:number;zoneId:string;home:MonsterPoint;alive:boolean;state:MonsterState;targetNpcId?:string;roamTarget?:MonsterPoint;direction?:'south'|'north'|'west'|'east';attackReadyAt:number;nextThinkAt:number;lootCreated:boolean;deathAt?:number;respawnStatus?:'pending'|'fulfilled';hurtUntil?:number;buffUntil?:number;armorUntil?:number;sequence?:number;cooldowns?:Record<string,number>;cast?:MonsterCast;alertUntil?:number;rageUntil?:number;lastSkill?:string;}
+export interface FaunaSave {life?:import('./FaunaLife').FaunaLife;}
 
 export interface FaunaRespawnSave {id:string;zoneId:string;sourceDeathId:string;requestedAtMs:number;dueAtMs:number;attempts:number;lastFailure?:string;}
 export interface FaunaRespawnZoneStats {totalSpawned:number;failedAttempts:number;lastFailure?:string;lastSpawnAtMs?:number;}
 export interface RiverFishSave {id:string;species:'common'|'spirit';x:number;y:number;seed:number;component:number;depthState:'surface-near'|'diving'|'deep-swim'|'rising';phaseMs:number;targetX?:number;targetY?:number;invalidReason?:string;caughtBy?:string;}
 export interface WestTreasureSave {id:string;itemId:WestTreasureId;zoneId:string;cycle:number;x:number;y:number;plantedAt:number;harvestedAt?:number;claimedBy?:string;guardSpecies?:FaunaSpecies;guardRank?:MonsterRank;}
 export interface EnvironmentSave {westTreasures?:WestTreasureSave[];objects:EnvironmentObjectSave[];drops:GroundDropSave[];processedEventIds:string[];defeatedBeastIds:string[];timberSources?:{id:string;x:number;y:number;renewAt?:number;cuts?:number}[];resourceNodes?:ResourceNodeSave[];fauna?:FaunaSave[];faunaRespawns?:FaunaRespawnSave[];faunaSpawnSerial?:number;faunaClockMs?:number;faunaRespawnStats?:Record<string,FaunaRespawnZoneStats>;fish?:RiverFishSave[];monsterVersion?:number;westernEcologyVersion?:number;faunaTerritoryVersion?:number;eliteReadyAt?:Record<string,number>;monsterHazards?:MonsterHazard[];monsterProjectiles?:MonsterProjectile[];mapId?:string;}
+export interface EnvironmentSave {forageStock?:import('./FaunaLife').ForageStock;}
 export type CommissionType='repair'|'escort'|'hunt';
 export type CommissionStatus='posted'|'accepted'|'in_progress'|'paused'|'completed'|'claimed'|'failed'|'expired'|'cancelled';
 export interface CommissionSave {
@@ -118,7 +122,7 @@ export interface CommissionSave {
   acceptedBy:string|null;progress:number;status:CommissionStatus;sourceEventId:string;rewardTransactionId?:string;materialTransactionId?:string;lastTransitionId?:string;pauseReason?:string;reviewedBy?:string;reviewedAt?:number;
 }
 export interface CommissionTransaction {id:string;commissionId:string;type:'escrow'|'refund'|'materials'|'reward';day:number;minute:number;fromId:string;toId:string;amount:number;items?:MarketStock[];}
-export interface EconomySave { remainderMinutes:number; transactions:TradeRecord[]; }
+export interface EconomySave { remainderMinutes:number; transactions:TradeRecord[]; businessMetrics?:import('./ShopCapital').BusinessMetrics; silver?:import('./SilverLedger').SilverAudit; }
 export type SectRank='tạp_dịch'|'ngoại_môn'|'nội_môn'|'chân_truyền'|'chấp_sự'|'trưởng_lão'|'chưởng_môn';
 export interface SectSave { id:string; factionId:string; name:string; leaderId:string; elderIds:string[]; memberLimit:number; rankByNpc:Record<string,SectRank>; mentors:Array<{mentorId:string;discipleId:string;sinceDay:number;trust:number;lessons:number}>; ownedTechniques:TechniqueId[]; reputation:number; power:number; territory:string[]; recruitmentCooldownDay:number; lastStipendDay:number; lastMissionDay:number; developmentGoal:'recruit'|'cultivate'|'gather'|'defend'; }
 export interface SectInvitation { id:string; sectId:string; candidateId:string; inviterId:string; createdDay:number; score:number; status:'travelling'|'accepted'|'joined'|'rejected'|'expired'; }

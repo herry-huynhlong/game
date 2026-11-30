@@ -159,6 +159,15 @@ export class WeeklyAuction {
       const fee=Math.floor(lot.escrow.price*lot.feeRate);
       seller.pay(lot.escrow.price-fee);
       this.state.treasury+=fee;
+      const host=this.auctioneer;
+      const service=host?.alive&&host.underground?.siteId===AUCTION_SITE&&host.action==='trade'?Math.floor(fee/2):0;
+      if(service){
+        this.state.treasury-=service;
+        host.spiritStones+=service;
+      }
+      const accounts=this.state.accounts??={commission:0,operating:0};
+      accounts.commission+=fee;
+      accounts.operating+=service;
       lot.result={winner:buyer.id,price:lot.escrow.price,net:lot.escrow.price-fee,fee};
       delete lot.escrow;
       lot.status='sold';

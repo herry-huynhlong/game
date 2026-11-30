@@ -4,6 +4,7 @@ export const ENVIRONMENT_CONFIG = {
   house: { id:'city-house-residential-2870', mapPropId:145, mapCollisionId:146, x:2934, y:1040, maxHp:180, defense:38, collision:{x:2887,y:1005,width:94,height:27}, hitbox:{x:2870,y:912,width:128,height:128}, repairCost:{wood:3,iron_ore:2} },
   tree: { id:'city-tree-2480', mapPropId:185, mapCollisionId:10185, x:2544, y:452, maxHp:180, defense:5, collision:{x:2531,y:427,width:26,height:18}, hitbox:{x:2480,y:324,width:128,height:128}, regrowDays:30 },
 } as const;
+export const SPIRIT_HERB = {id:'spirit_herb',element:'Mộc',recognition:38,regrowthMinutes:360} as const;
 export interface EnvironmentHit { object:EnvironmentObjectSave; damage:number; before:number; after:number; changed:boolean; destroyed:boolean; }
 export type EnvironmentFacing='up'|'down'|'left'|'right';
 export function environmentStrikePoint(object:EnvironmentObjectSave,x:number,y:number,facing:EnvironmentFacing,clearLine:(from:{x:number;y:number},to:{x:number;y:number})=>boolean){
@@ -24,16 +25,16 @@ export function damageEnvironment(world:DivineWorldSave,objectId:string,eventId:
  remember(state,eventId);const strikePower=Math.floor(rawDamage*skillMultiplier*.58);const realmPenetration=Math.floor(Math.max(0,realmIndex)*2);const damage=resolved?Math.max(0,rawDamage):Math.max(0,strikePower-Math.max(0,obj.defense-realmPenetration));if(!damage)return {object:obj,damage:0,before:obj.hp,after:obj.hp,changed:false,destroyed:false};
  const before=obj.hp;obj.hp=Math.max(0,obj.hp-damage);let destroyed=false;if(obj.hp===0){obj.status='destroyed';obj.collision=null;destroyed=true}else if(obj.hp<=obj.maxHp*.5)obj.status='damaged';if(obj.hp!==before&&before>obj.maxHp*.5&&obj.hp<=obj.maxHp*.5)obj.repairGeneration=(obj.repairGeneration??0)+1;return {object:obj,damage,before,after:obj.hp,changed:obj.hp!==before,destroyed};
 }
-export function harvestHerbNode(world:DivineWorldSave,nodeId:string,npcId:string,eventId:string){const state=ensureEnvironment(world),node=state.resourceNodes?.find(n=>n.id===nodeId),npc=world.npcs.find(n=>n.id===npcId);if(!node||node.kind!=='herb'||node.itemId!=='spirit_herb'||node.amount<=0||node.reservedBy!==npcId||!npc?.alive||state.processedEventIds.includes(eventId))return null;remember(state,eventId);const before=node.amount;node.amount--;node.harvestCount=(node.harvestCount??0)+1;node.nextGrowthAt??=world.clock.day*1440+world.clock.minute+360;if(node.amount===0)node.depletedAt=world.clock.day*1440+world.clock.minute;const stack=npc.inventory.find(item=>item.itemId==='spirit_herb');if(stack)stack.count++;else npc.inventory.push({itemId:'spirit_herb',count:1});node.reservedBy=undefined;return{node,before,after:node.amount,itemId:'spirit_herb' as const,count:1};}
+export function harvestHerbNode(world:DivineWorldSave,nodeId:string,npcId:string,eventId:string){const state=ensureEnvironment(world),node=state.resourceNodes?.find(n=>n.id===nodeId),npc=world.npcs.find(n=>n.id===npcId);if(!node||node.kind!=='herb'||node.itemId!=='spirit_herb'||node.amount<=0||node.reservedBy!==npcId||!npc?.alive||state.processedEventIds.includes(eventId))return null;remember(state,eventId);const before=node.amount;node.amount--;node.harvestCount=(node.harvestCount??0)+1;node.nextGrowthAt??=world.clock.day*1440+world.clock.minute+SPIRIT_HERB.regrowthMinutes;if(node.amount===0)node.depletedAt=world.clock.day*1440+world.clock.minute;const stack=npc.inventory.find(item=>item.itemId==='spirit_herb');if(stack)stack.count++;else npc.inventory.push({itemId:'spirit_herb',count:1});node.reservedBy=undefined;return{node,before,after:node.amount,itemId:'spirit_herb' as const,count:1};}
 export function regrowHerbNodes(world:DivineWorldSave){
   const now=world.clock.day*1440+world.clock.minute;
   for(const node of ensureEnvironment(world).resourceNodes??[]){
     if(node.amount>=node.maxAmount){node.nextGrowthAt=undefined;continue}
-    node.nextGrowthAt??=(node.depletedAt??now)+360;
+    node.nextGrowthAt??=(node.depletedAt??now)+SPIRIT_HERB.regrowthMinutes;
     if(now<node.nextGrowthAt)continue;
     node.amount++;
     node.depletedAt=undefined;
-    node.nextGrowthAt=node.amount<node.maxAmount?now+360:undefined;
+    node.nextGrowthAt=node.amount<node.maxAmount?now+SPIRIT_HERB.regrowthMinutes:undefined;
   }
 }
 export function releaseHerbNode(world:DivineWorldSave,nodeId:string,npcId:string){const node=ensureEnvironment(world).resourceNodes?.find(n=>n.id===nodeId);if(!node||node.reservedBy!==npcId)return false;node.reservedBy=undefined;return true;}

@@ -2,12 +2,15 @@
 
 Thanh Vân Ký là game web mô phỏng một thế giới tu tiên pixel art. Bạn quan sát thế giới với vai trò Thiên Đạo, giám định vạn vật, ban cơ duyên hoặc nhập thân một cư dân để trực tiếp khám phá, giao thương và chiến đấu. Cư dân tự sinh hoạt, hành nghề, tu luyện và phản ứng với các sự kiện trong thế giới.
 
-**v0.1.17 · Cửu Cảnh Thiên Uy** · Phaser 4, Vite, TypeScript và JavaScript · Bản đồ Tiled · Lưu cục bộ trong trình duyệt.
+**v0.1.18 · Vạn Nhân Hành Đạo** · Phaser 4, Vite, TypeScript và JavaScript · Bản đồ Tiled · Lưu cục bộ trong trình duyệt.
 
-## Mới trong v0.1.17
+## Mới trong v0.1.18
 
 - **Cửu Cảnh Thiên Uy** chuẩn hóa 9 đại cảnh giới, mỗi cảnh giới 10 tầng. NPC và yêu thú dùng chung công thức công kích, giáp và uy áp. Võ kỹ nhiều đợt va chạm chia sát thương theo ngân sách của cả lần thi triển. Các đại thần thông kiểm tra cảnh giới, độ lĩnh ngộ và linh lực.
 - **Vạn Nhân Sinh Tức** mở rộng thế giới mới lên 180 hồ sơ cư dân, bổ sung sinh hoạt, nghề nghiệp, xuất hành và kinh tế địa phương. **Vạn Bảo Lâu** có chính sảnh, tầng khách quý và bí khố, cùng phiên đấu giá, ký quỹ và ký gửi.
+- **Vạn Linh Khai Trí** bổ sung sổ vốn của cửa hàng, ký ức cư dân, đánh giá nguy hiểm khi gặp yêu thú, thu hái linh thảo theo nhận thức và bộ pose ngồi thiền. [Cơ chế và báo cáo kiểm thử](docs/VAN-LINH-KHAI-TRI.md)
+- **Vạn Linh Sinh Diễn** bổ sung mục Thiên Hạ Tài Vận, sổ đối soát linh thạch và sinh hoạt yêu thú theo nhu cầu, tài nguyên, huyết mạch và lãnh địa. [Cơ chế và phạm vi kiểm thử](docs/VAN-LINH-SINH-DIEN.md)
+- **Vạn Nhân Hành Đạo** bổ sung vùng ưu tiên lưu thông, chọn chỗ tu luyện động và lớp kiểm tra đường đi NPC. [Cơ chế và kiểm thử](docs/VAN-NHAN-HANH-DAO.md)
 - Khi mở bản lưu cũ, game chuyển chỉ số một lần và giữ tỷ lệ HP, linh lực, tiến độ và tài sản. Tầng 9 được giữ nguyên, trừ NPC đã có thiên kiếp ở trần tầng 9 cũ. Ngự kiếm vẫn yêu cầu từ Trúc Cơ tầng 1.
 - Trong kiểm thử Chrome, Luyện Khí tầng 9 dùng ba đòn Kiếm Khí hạ yêu thú Kim Đan trước khi cân bằng. Sau sửa, cùng mục tiêu vẫn còn khoảng 1.822/1.952 HP sau bốn đòn. [Báo cáo cân bằng và kiểm thử](docs/CUU-CANH-THIEN-UY.md)
 
@@ -60,7 +63,7 @@ Mở [bản production tại cổng 5183](http://127.0.0.1:5183/).
 | Hệ thống | Nội dung trong WorldScene |
 | --- | --- |
 | Bản đồ mặt đất | Thanh Vân Thành có bốn cổng, khu dân cư, phố chợ và công trình hoạt động. Phía Bắc có đường đèo. Phía Nam nối ngoại thành, Thanh Vân Cổ Đạo và Thanh Vân Tông. Phía Đông qua sông đến thảo nguyên và xa hơn là Đông Hoang. Phía Tây là các tầng rừng và Tây Hoang. [Bố cục thành](docs/CITY-REDESIGN.md) · [Thanh Vân Cổ Đạo](docs/THANH-VAN-CO-DAO.md) |
-| Địa mạch và hệ sinh thái | Bản đồ mặt đất nối với hang và các tầng ngầm. Yêu thú có vùng sinh sống, lãnh địa và hành vi riêng. Linh mạch, tài nguyên, chu kỳ ngày đêm và cơ duyên tác động đến lựa chọn của cư dân. [Bản đồ ngầm](docs/DIA-MACH-THE-GIOI.md) · [Hệ sinh thái yêu thú](docs/FAUNA-ECOLOGY.md) · [Thiên tài địa bảo](docs/WEST-TREASURE-DISTRIBUTION.md) |
+| Địa mạch và hệ sinh thái | Bản đồ mặt đất nối với hang và các tầng ngầm. Yêu thú có vùng sinh sống, lãnh địa và hành vi riêng. Linh mạch, tài nguyên, chu kỳ ngày đêm và cơ duyên tác động đến lựa chọn của cư dân. [Bản đồ ngầm](docs/DIA-MACH-THE-GIOI.md) · [Vạn Địa Tu Hành](docs/VAN-DIA-TU-HANH.md) · [Hệ sinh thái yêu thú](docs/FAUNA-ECOLOGY.md) · [Thiên tài địa bảo](docs/WEST-TREASURE-DISTRIBUTION.md) |
 | Dân số và đời sống | Thế giới mới khởi tạo 180 hồ sơ, gồm 108 cư dân ban đầu và 72 người phân bố tại tám khu dân cư và điểm làm việc. Số người đang sống thay đổi theo bản lưu. Cư dân có nghề, lịch sinh hoạt, quan hệ, tuổi thọ, gia đình và tài sản. [Vạn Nhân Sinh Tức](docs/VAN-NHAN-SINH-TUC.md) · [Sinh hoạt và giao tiếp](docs/NHAN-GIAN-YEN-HOA.md) · [Xuất hành](docs/BACH-TU-XUAT-HANH.md) |
 | Lao động, quyền sở hữu và luật pháp | Cư dân tìm việc, khai thác, chế tác, vận chuyển và mua bán theo nhu cầu cùng tồn kho. Quyền khai thác, hợp đồng, tiền công và vi phạm đi qua các hệ thống xã hội hiện có. [Đời sống NPC](docs/DOI-SONG-NPC.md) · [Thiện Ác Nhân Quả](docs/THIEN-AC-NHAN-QUA.md) |
 | Tu luyện và thiên kiếp | NPC tích lũy tu vi, học công pháp và đột phá qua 90 tầng từ Luyện Khí đến Độ Kiếp. Đột phá đại cảnh giới lên Trúc Cơ và các cảnh giới kế tiếp đi kèm thiên kiếp. Cảnh giới và trang bị quyết định khả năng ngự kiếm. [Cửu Cảnh Thiên Uy](docs/CUU-CANH-THIEN-UY.md) · [Tu luyện](docs/WORLD-CULTIVATION.md) · [Thiên kiếp](docs/TRIBULATION-VFX.md) · [Ngự kiếm](docs/FLYING-SWORD.md) · [Đạp gió lướt mây](docs/SKY-STEP-NAVIGATION.md) |
@@ -142,10 +145,10 @@ sudo apt-get update
 sudo apt-get install -y nginx curl python3
 ```
 
-Để cài hoặc cập nhật, dùng tag **đã xuất hiện trên GitHub Releases và có đủ hai tệp phát hành**. Lệnh dưới đây triển khai v0.1.17 đến `game.longh.org`. Cần trỏ DNS về VPS và mở cổng HTTP cho Nginx.
+Để cài hoặc cập nhật, dùng tag **đã xuất hiện trên GitHub Releases và có đủ hai tệp phát hành**. Lệnh dưới đây triển khai v0.1.18 đến `game.longh.org`. Cần trỏ DNS về VPS và mở cổng HTTP cho Nginx.
 
 ```bash
-TAG=v0.1.17
+TAG=v0.1.18
 curl -fsSL "https://raw.githubusercontent.com/herry-huynhlong/game/$TAG/deploy/vps/deploy.sh" -o deploy.sh &&
   sudo env GITHUB_REPOSITORY=herry-huynhlong/game SITE_DOMAIN=game.longh.org bash deploy.sh "$TAG"
 ```

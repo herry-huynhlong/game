@@ -1,3 +1,5 @@
+import {shareKnowledge} from '../dao/LivingKnowledge.ts';
+
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const relevant=/breakthrough|death|fauna-defeated|treasure|sect-campus|recruit|trade|market-price|vein|expedition|civic-case/;
 const idle=[
@@ -119,6 +121,8 @@ export class SocialConversations {
       }
       if(c.people.includes(n.id)){
         if(c.news&&n.id!==c.news.speaker)this.learn(n,c.news,c.news.speaker,false);
+        const tutor=group.find(q=>q!==n&&c.people.includes(q.id)&&((q.relationships[n.id]??0)>=5||c.venue==='tea'));
+        if(tutor)shareKnowledge(tutor,n,at);
         this.diary(n,{kind:'conversation',venue:c.venue,topic:c.topic,other:c.people.filter(id=>id!==n.id),id:c.id});
       }
     }

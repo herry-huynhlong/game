@@ -22,7 +22,22 @@ export class PassageTraffic {
     }
   }
 
-  guide(npc,target,time){
+  leadsThrough(g,actor,target,points,index){
+    const along=p=>g.horizontal?p.x-g.x:p.y-g.y;
+    const across=p=>g.horizontal?p.y-g.y:p.x-g.x;
+    let last=actor;
+    for(let i=index;i<=(points?.length??0);i++){
+      const next=points?.[i]??target,a=along(last),b=along(next);
+      if(a!==b&&a*b<=0){
+        const offset=across(last)+(across(next)-across(last))*(-a/(b-a));
+        if(Math.abs(offset)<=Math.max(27,g.lanes+14))return true;
+      }
+      last=next;
+    }
+    return false;
+  }
+
+  guide(npc,target,time,points,index=0){
     for(const gate of this.gates){
       const {horizontal,x,y,approach,clear,requests}=gate;
       const along=horizontal?npc.x-x:npc.y-y,across=horizontal?npc.y-y:npc.x-x;
@@ -39,7 +54,8 @@ export class PassageTraffic {
         request=null;
       }
       if(!request){
-        if(Math.abs(along)>approach||Math.abs(across)>85||Math.abs(go)<clear||along*direction>=0)continue;
+        if(Math.abs(along)>approach||Math.abs(across)>85||Math.abs(go)<clear||along*direction>=0||
+          points!==undefined&&!this.leadsThrough(gate,npc,target,points,points?index:0))continue;
         request={actor:npc,direction,seen:time,entered:time,stage:'approach',progress:along*direction,advanced:time};
         requests.set(npc.id,request);
       }

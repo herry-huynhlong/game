@@ -1,3 +1,4 @@
+import {declareSilver} from '../dao/SilverLedger.ts';
 import {createPopulationNPC} from '../dao/AutonomousNPCSystem.ts';
 import {EconomySystem as Economy} from '../dao/EconomySystem.ts';
 import {ITEM_CATALOG} from '../dao/ItemCatalog.ts';
@@ -141,6 +142,7 @@ export function addArrival(world,district,vocation,placement,context='immigratio
   enroll(world,npc);
   assignAmbition(npc,world);
   world.npcs.push(npc);
+  declareSilver(world,'npc:'+npc.id,npc.spiritStones,'Vốn mang theo khi nhập cư');
   record(world,npc,'immigration',npc.name+' đến '+district.name+' · '+npc.lifeOrigin.reason+'.',
     {district:district.id,reason:npc.lifeOrigin.reason},context!=='settlement');
   return npc;

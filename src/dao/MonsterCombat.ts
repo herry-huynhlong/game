@@ -72,6 +72,9 @@ type CombatPort={
   summon?:(f:FaunaSave,zone:FaunaZone)=>void;
   sound?:(id:string,point:MonsterPoint)=>void;
   push?:(target:SimNPC,source:FaunaSave)=>void;
+  perceive?:(f:FaunaSave,target:SimNPC,now:number,pack:number,provoked:boolean)=>string;
+  survival?:(f:FaunaSave,zone:FaunaZone,now:number)=>boolean;
+  interruptSurvival?:(f:FaunaSave)=>void;
 };
 
 export class MonsterCombat {
@@ -183,6 +186,17 @@ export class MonsterCombat {
     }
     const detection=behavior==='neutral'?0:(behavior==='territorial'?notice*.82:notice)-(f.recovery?.phase==='restoring'?12:0);
     if(!target&&!outOfBounds&&!sleepingAtDay&&!restingWeak)target=local.filter(n=>dist(f,n)<detection&&dist(f.home,n)<leash&&this.port.line(f,n)).sort((a,b)=>dist(f,a)-dist(f,b))[0];
+    if(target&&this.port.perceive){
+      const pack=f.species==='wolf'?all.filter(other=>other!==f&&other.alive&&other.species===f.species&&dist(f,other)<110).length:0;
+      const decision=this.port.perceive(f,target,now,pack,Boolean(hadTarget&&hadTarget===target.id&&
+        ((f.rageUntil??0)>now||f.combatHealth?.lastAttackerId===target.id)));
+      if(decision!=='attack'){
+        f.targetNpcId=undefined;
+        if(decision==='retreat'&&!rooted)beginFaunaReturn(f,z,now);
+        target=undefined;
+      }
+    }
+    if(target)this.port.interruptSurvival?.(f);
     if(!target){
       const awakeFlower=f.species==='flower'&&f.flower&&
         (['mobile','returning','rooting'].includes(f.flower.phase)||f.flower.phase==='waking'&&now-f.flower.at>FLOWER_WAKE_MS*.55);
@@ -218,7 +232,7 @@ export class MonsterCombat {
       }else if(nightWake||target&&(target.id===f.targetNpcId||growth.phase==='dormant'&&
         (f.species!=='wood-king'||target.realmIndex>=2||dist(f,target)<68))){
         growth.phase='waking';growth.wakeAt=now+(f.species==='wood-king'?1950:950);f.state='awakening';return;
-      }else{f.state='sleep';return;}
+      }else{this.port.survival?.(f,z,now);f.state='sleep';return;}
     }
     if(behavior==='timid'&&target){
       const away=normalized(target,f);
@@ -233,6 +247,7 @@ export class MonsterCombat {
     }
     if(!target){
       if(f.targetNpcId){f.targetNpcId=undefined;f.roamTarget=rooted?undefined:f.home;f.state=rooted?'idle':'return';return;}
+      if(this.port.survival?.(f,z,now))return;
       if(rooted){
         f.roamTarget=undefined;f.state='idle';
         return;

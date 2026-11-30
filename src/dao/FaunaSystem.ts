@@ -258,11 +258,12 @@ export function damageFauna(world:DivineWorldSave,id:string,attackerId:string,ra
   env.processedEventIds.push(eventId);if(env.processedEventIds.length>2000)env.processedEventIds.shift();
   const cfg=FAUNA_SPECIES[beast.species],now=env.faunaClockMs;
   const attacker=world.npcs.find(n=>n.id===attackerId);
+  const predator=attacker?undefined:env.fauna.find(f=>f.alive&&f.id===attackerId);
   const targetStats=faunaStats(beast,now),sourceStats=attacker&&cultivationBreakdown(attacker);
-  const result=resolveDamage(rawDamage,targetStats.defense,attacker??targetStats.rank,targetStats.rank,modifiers);
+  const result=resolveDamage(rawDamage,targetStats.defense,attacker??(predator?faunaRealm(predator):targetStats.rank),targetStats.rank,modifiers);
   const damage=result.damage,hpBefore=beast.hp;
-  recordCombatDamage(attacker,beast,now);
-  beast.hp=Math.max(0,beast.hp-damage);beast.targetNpcId=attackerId;beast.rageUntil=now+6500;
+  recordCombatDamage(attacker??predator,beast,now);
+  beast.hp=Math.max(0,beast.hp-damage);beast.targetNpcId=predator?undefined:attackerId;beast.rageUntil=now+6500;
   beast.targetSeenAt=now;
   beast.injuredUntil=now+2500;
   if(!beast.cast){beast.state='hit';beast.hurtUntil=now+240}

@@ -10,6 +10,8 @@ import { faunaHabitat } from './FaunaHabitat.js';
 import { faunaStationaryForm } from '../dao/FaunaRecovery.ts';
 import { GRADES, ELEMENTS, MARTIAL_TECHNIQUES, MARTIAL_WEAPONS } from '../dao/MartialRegistry.ts';
 import { priceMartial } from './MartialEconomy.js';
+import {shopInventoryValue,shopCategoryNames} from '../dao/ShopCapital.ts';
+import {SPIRIT_HERB} from '../dao/EnvironmentalSystem.ts';
 
 const quality={low:'Hạ phẩm',middle:'Trung phẩm',high:'Thượng phẩm'};
 const tier={mortal:'Phàm phẩm',artifact:'Pháp phẩm',spirit:'Linh phẩm',treasure:'Bảo phẩm','spiritual-treasure':'Linh bảo',immortal:'Tiên phẩm',divine:'Thần phẩm'};
@@ -123,8 +125,19 @@ export function inspectionSnapshot(scene,entry){
     const elements=[...new Set(skills.map(([,s])=>element[s.element]).filter(Boolean))];
     const loot=cfg.loot.map(itemName);
     loot.push(itemName(faunaCoreLoot(f)));
+    const mind=scene.livingKnowledge?.inspectFauna(f);
+    const life=f.life,activities={'seek-water':'Đi tìm nước','seek-food':'Đi kiếm thức ăn',drink:'Uống nước',feed:'Ăn',rest:'Nằm nghỉ',cultivate:'Hấp thu linh khí',roam:'Sinh hoạt trong lãnh địa'};
     rows=[['Chủng loài',cfg.name],['Sinh cảnh',zone?.name??region],['Lãnh địa',habitat!==zone?habitat?.name:undefined],
-      ['Tuổi đời',f.growth?.age===undefined?undefined:n(f.growth.age)+' năm'],['Cảnh giới',beastRealm(f)],['Cấp độ',position&&position.total+' / 90 · '+position.stage],['Phẩm chất',stats.quality[0]+' ×'+n(stats.quality[1])],
+      ['Linh trí',mind?.intelligence],['Bản năng',behavior[mind?.instinct]??mind?.instinct],
+      ['Cảnh giác',mind?.alert],['Nhận thức',{watch:'Quan sát',attack:'Chọn giao chiến',retreat:'Chọn rút lui'}[mind?.state]??mind?.state],
+      ['Ký ức cá thể',mind&&Object.keys(mind.memory).length],
+      ['Tuổi đời',life?n(life.ageDays)+' ngày':f.growth?.age===undefined?undefined:n(f.growth.age)+' năm'],
+      ['Thọ nguyên',life&&n(life.lifespanDays/365)+' năm'],['Huyết mạch',life?.bloodline],
+      ['Nơi cư trú',n(f.home.x)+', '+n(f.home.y)],['Sinh hoạt',activities[life?.activity]],
+      ['Nguồn gốc',{wild:'Bản địa',migration:'Đến từ sinh cảnh khác',birth:'Sinh ra trong lãnh địa'}[life?.origin]],
+      ['Tu vi tích lũy',life&&n(life.xp)],['Ký ức nguồn sinh tồn',life&&Object.keys(life.memory).length],
+      ['Lần đột phá gần nhất',life?.breakthroughs.at(-1)?.day],['Hình thái tiến hóa',life?.evolved&&life.evolved.name+' · ngày '+life.evolved.day],
+      ['Cảnh giới',beastRealm(f)],['Cấp độ',position&&position.total+' / 90 · '+position.stage],['Phẩm chất',stats.quality[0]+' ×'+n(stats.quality[1])],
       ['Tập tính',behavior[faunaBehavior(f.species)]],['Thuộc tính kỹ năng',elements.join(', ')],
       ['Độ cao',f.species==='eagle'?`${Math.round(f.altitude??0)} px`:undefined],
       ['Sinh lực cơ bản',stats.base.hp],['Công kích',n(stats.base.attack)+' → '+n(stats.attack)],['Phòng ngự',n(stats.base.defense)+' → '+n(stats.defense)],['Hệ số loài HP/Công/Giáp',Object.values(stats.speciesFactor).map(n).join(' / ')],['Tốc độ cơ bản',n(cfg.speed)+' px/giây'],
@@ -135,6 +148,7 @@ export function inspectionSnapshot(scene,entry){
       ...recoveryFields(scene,f),
       ['Có thể rơi',loot.join(', ')]];
     shape.bars=[bar('Sinh lực',f.hp,f.maxHp,'health'),bar('Linh lực',f.qi??stats.qiMax,stats.qiMax,'qi')];
+    if(life)shape.bars.push(bar('Đói',life.hunger,100,'growth'),bar('Khát',life.thirst,100,'qi'),bar('Mệt mỏi',life.fatigue,100,'growth'));
     shape.skills=skills.map(([id,s])=>({name:s.name,description:[s.effect&&conditionNames[s.effect],skillModes[s.mode],s.damage>0?`Sát thương cơ bản ${s.damage}`:null].filter(Boolean).join(' · '),
       timing:(f.cooldowns?.[id]??0)>now?`Hồi sau ${seconds(f.cooldowns[id]-now)}`:'Sẵn sàng'}));
     shape.links=(scene.westTreasures?.system.nodes??[]).filter(node=>node.harvestedAt===undefined&&node.guardSpecies===f.species&&node.zoneId===f.zoneId&&
@@ -158,13 +172,16 @@ export function inspectionSnapshot(scene,entry){
     const west=scene.westWilds,due=west.state.harvest[data.id]??0,ready=west.ready(data);
     const biome=west.regions.find(r=>r.id===data.zone);
     shape.state=due>west.now?'Đã thu hoạch':ready?'Đã trưởng thành':'Chờ nở ban đêm';
-    rows=[['Phân loại','Linh dược'],['Phẩm cấp',gradeOf(data.itemId)],['Sinh cảnh',biome?.name??region],
+    rows=[['Phân loại','Linh dược'],['Mã loài',data.itemId],['Phẩm cấp',gradeOf(data.itemId)],['Sinh cảnh',biome?.name??region],
       ['Có thể thu hái',ready?(data.grade>2?1:2):0],['Mọc lại sau',due>west.now?minutes(due-west.now):undefined],
+      ['Giá tham chiếu',ITEM_CATALOG[data.itemId]?.value+' linh thạch'],['Thời gian tái sinh',minutes(data.regen)],
       ['Điều kiện thu hái',biome?.realm],['Giờ nở',data.nightOnly?'Ban đêm':undefined]];
     shape.description=ITEM_CATALOG[data.itemId]?.description;
   }else if(kind==='herb'){
     shape.state=data.amount>0?'Có thể thu hái':'Đã thu hoạch';
-    rows=[['Phân loại','Linh thảo'],['Phẩm cấp',gradeOf(data.itemId)],['Sinh cảnh',region],['Trữ lượng',`${data.amount}/${data.maxAmount}`],
+    rows=[['Phân loại','Linh thảo'],['Mã loài',data.itemId],['Thuộc tính',SPIRIT_HERB.element],['Phẩm cấp',gradeOf(data.itemId)],['Sinh cảnh',region],
+      ['Trữ lượng',`${data.amount}/${data.maxAmount}`],['Giá tham chiếu',ITEM_CATALOG[data.itemId]?.value+' linh thạch'],
+      ['Thời gian tái sinh',minutes(SPIRIT_HERB.regrowthMinutes)],['Công dụng','Luyện đan và giao thương'],
       ['Lượt đã hái',data.harvestCount],['Lượt mọc tiếp',data.nextGrowthAt!==undefined?minutes(data.nextGrowthAt-worldMinutes(world)):undefined]];
     shape.description=ITEM_CATALOG[data.itemId]?.description;
   }else if(kind==='drop'){
@@ -188,6 +205,8 @@ export function inspectionSnapshot(scene,entry){
     rows=[['Tài nguyên',itemName(data.item)],['Phẩm cấp',data.quality],['Sinh cảnh',region],
       ['Chủ sở hữu hợp pháp',civic?.name(title.owner)??'Vô chủ'],['Kiểm soát thực tế',civic?.name(title.controller)??'Vô chủ'],
       ['Người quản lý',title.manager&&civic?.name(title.manager)],
+      ['Đồng sở hữu',Object.entries(title.coOwners??{}).map(([id,percent])=>civic.name(id)+' '+percent+'%').join(', ')||undefined],
+      ['Tiếp cận',guardian?'Yêu thú hộ mạch đang canh cửa':mine?'Lối vào mở':'Chưa đăng ký bản đồ'],
       ['Tranh chấp',title.dispute&&!title.dispute.resolvedAt?title.dispute.claimants.map(id=>civic.name(id)).join(' ↔ '):'Không'],
       ['Hình thức lao động',contract?{wage:'Tiền công mỗi chuyến',share:'Chia sản lượng',lease:'Thuê quyền khai thác'}[contract.mode]:undefined],
       ['Điều khoản',contract&&(contract.mode==='share'?contract.price+'% cho thợ':contract.price+' linh thạch')],
@@ -224,8 +243,14 @@ export function inspectionSnapshot(scene,entry){
     });
     shape.description=society.state.journal.filter(e=>e.data?.place===data.id).slice(-3).map(e=>e.description).join(' · ');
   }else if(kind==='shop'){
-    const {shop,owner}=data,items=new Set([...Object.keys(shop.buyPrices),...shop.stock.map(row=>row.itemId)]);
-    rows=[['Chủ cửa hàng',owner.name],['Vốn',shop.cash+' linh thạch'],['Sinh cảnh',region],
+    const {shop,owner}=data,b=shop.business,items=new Set([...Object.keys(shop.buyPrices),...shop.stock.map(row=>row.itemId)]);
+    rows=[['Người trực quầy',owner.name],['Chủ vốn',b?.legalHolderId&&
+      (npcName(scene,b.legalHolderId)??world.factions.find(f=>f.id===b.legalHolderId)?.name??b.legalHolderId)],
+      ['Chuyên môn',shopCategoryNames[b?.category]],['Vốn lưu động',shop.cash+' linh thạch'],
+      ['Giá trị tồn theo giá niêm yết',shopInventoryValue(shop)],['Mức vốn mục tiêu',b?.reserve],
+      ['Doanh thu sau thuế',b?.revenue],['Chi phí thu mua',b?.purchases],['Chi phí vận hành',b?.operating],
+      ['Lợi nhuận ghi sổ',b&&b.revenue-b.costOfSales-b.operating],
+      ['Công nợ vốn',b&&Object.values(b.loans).reduce((sum,n)=>sum+n,0)],['Sinh cảnh',region],
       ...[...items].map(id=>{const amount=shop.stock.find(row=>row.itemId===id)?.count??0;
         return [itemName(id),[`Tồn ${amount}`,shop.sellPrices[id]&&`bán ${shop.sellPrices[id]}`,
           shop.buyPrices[id]&&`thu mua ${shop.buyPrices[id]}`,amount<2&&shop.buyPrices[id]&&shop.cash>=shop.buyPrices[id]&&'đang thiếu hàng'].filter(Boolean).join(' · ')];})];

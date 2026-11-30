@@ -65,7 +65,7 @@ try {
 
   const ready="Boolean(window.__worldRebuild?.ready())";
 
-  await visit('/?testMode=1',ready);
+  await visit('/?testMode=1&populationTest=108',ready);
   const layout=await evalScene(`
     const u=s.underground,site=u.sites.get('outer-mist'),w=s.populationWorld;
     const entitiesBefore=Object.keys(u.state.instances).length;
@@ -75,12 +75,13 @@ try {
     const f=u.view.floor;
     return {size:f.width,rooms:f.rooms.length,links:f.edges.length,water:f.rows.join('').split('~').length-1,
       bridges:f.rows.join('').split('=').length-1,zoom:u.view.zoom,nodes:site.map.nodes.length,
-      camera:s.cameras.main.visible,entitiesBefore,entitiesAfter:Object.keys(u.state.instances).length,sites:u.sites.size};
+      camera:s.cameras.main.visible,entitiesBefore,entitiesAfter:Object.keys(u.state.instances).length,
+      sites:[...u.sites.values()].filter(site=>site.kind!=='auction').length};
   `);
   assert.equal(layout.size,128);
   assert.ok(layout.rooms>=10&&layout.links>=11&&layout.water>0&&layout.bridges>0);
   assert.ok(layout.zoom<.5);
-  assert.equal(layout.sites,16);
+  assert.equal(layout.sites,17);
   assert.equal(layout.entitiesAfter,layout.entitiesBefore);
   assert.equal(layout.camera,false);
   await shot('01-toan-canh-bach-vu');
@@ -174,7 +175,7 @@ try {
     w.clock.paused=true;s.persistPopulation();
     return {id:n.id,pos,ledger:site.state.amount,population:w.npcs.length};
   `);
-  await visit('/?testMode=1',ready);
+  await visit('/?testMode=1&populationTest=108',ready);
   const reloaded=await evalScene(`
     const u=s.underground,n=s.scheduler.byId.get(${JSON.stringify(saved.id)}).npc,site=u.sites.get('sect-jade');
     return {pos:n.underground,amount:site.state.amount,population:s.populationWorld.npcs.length};
@@ -247,7 +248,7 @@ try {
     const u=s.underground,c=s.civic,e=s.expeditions,w=s.populationWorld;
     const site=[...u.sites.values()].find(x=>x.kind==='iron'),floor=site.map.floors[0];
     w.clock.paused=true;u.view.hide();
-    const prep=(n,p,realm)=>{Object.assign(n,{x:p.x,y:p.y,realmIndex:realm,realmLevel:4,hp:900,mp:900,hunger:0,fatigue:0,
+    const prep=(n,p,realm)=>{Object.assign(n,{x:p.x,y:p.y,realmIndex:realm,realmLevel:4,hp:realm===3?12000:realm===2?900:130,mp:900,hunger:0,fatigue:0,
       alive:true,ascended:false,wallLevel:0,flight:null,skyStep:null,tribulation:null,manualMeditation:false,
       convalescence:null,marketVisit:null,decisionSlot:undefined,goalAction:'idle'});
       s.npcSprites.get(n.id).setPosition(n.x,n.y);};

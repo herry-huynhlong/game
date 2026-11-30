@@ -16,6 +16,9 @@ import { POPULATION_TARGET, VOCATIONS } from './world/PopulationLife.js';
 import { PopulationDirector, populationTestTarget } from './world/PopulationDirector.js';
 import { PopulationLivelihoods } from './world/PopulationLivelihoods.js';
 import { creditDeath, syncDivinePower } from './dao/DivinePowerLedger.ts';
+import { auditSilver, initializeSilverAudit, silverOverview } from './dao/SilverLedger.ts';
+import { ensureFaunaLife, recruitFauna } from './dao/FaunaLife.ts';
+import { WorldFaunaLife } from './world/WorldFaunaLife.js';
 import { mountDivinePowerJournal } from './world/DivinePowerJournal.js';
 import { EAST_TREASURE_IDS } from './dao/WestTreasureCatalog.ts';
 import { WorldRecovery } from './world/WorldRecovery.js';
@@ -31,6 +34,7 @@ import { MerchantPanel } from './world/MerchantPanel.js';
 import { CityScenery, cityPropFrame } from './world/CityScenery.js';
 import { placeCityResidents } from './world/CityResidents.js';
 import { PassageTraffic } from './world/PassageTraffic.js';
+import { NpcTrafficZones } from './world/NpcTrafficZones.js';
 import { newTravelWatch, observeTravel, stableFacing, travelSpeed } from './world/TravelMotion.js';
 import { PROFESSION_BEHAVIORS, SPECIAL_DUTIES } from './dao/ProfessionBehaviorRegistry.ts';
 import { WorkstationSlots } from './world/WorkstationSlots.js';
@@ -80,6 +84,7 @@ import { SocialVisuals } from './world/SocialVisuals.js';
 import { Expeditions } from './world/Expeditions.js';
 import { SpiritVeinOverlay } from './world/SpiritVeinOverlay.js';
 import { distributeResidentHomes, reviewMeditation } from './world/ResidentHomes.js';
+import { LivingWorldIntelligence } from './world/LivingWorldIntelligence.js';
 import { EAST_CREATURE_ANCHOR, EAST_CREATURE_SCALE, eastCreatureKey } from './world/EastCreatureArt.js';
 import { relocateShanheResidents } from './world/ShanheMigration.js';
 import { waterFlowFrame } from './world/WaterFlowFrame.js';
@@ -120,6 +125,7 @@ const REGION_TITLES=Object.freeze({city:'Thanh Vân Thành',north:'Cổng Bắc 
 export class RebuildWorldScene extends Phaser.Scene {
   constructor(){super('world-rebuild-1b');this.paperDollPreview=PAPERDOLL_PREVIEW;this.npcRenderTextures=new Map();this.collisionVisible=false;this.collisionRects=[];this.markers=[];this.dragState=null;this.lastWorldDragAt=0;this.keys=null;this.objectSprites=[];this.buildingSprites=new Map();this.resourceNodeSprites=new Map();this.faunaSprites=new Map();this.dropSprites=new Map();this.faunaTick=0;this.faunaRespawnTick=0;this.faunaZones=[];this.windSprites=[];this.windClock=0;this.npcSprites=new Map();this.modularVisuals=new Map();this.npcRoutes=new Map();this.weaponSprites=new Map();this.weaponAttackStates=new Map();this.weaponFxSprites=[];this.playerSkillCooldown=0;this.populationTick=0;this.populationSaveTick=0;this.populationAiCost=0;this.selectedNpcId=null;this.possessedNpcId=null;this.cameraFollowSuspended=false;this.cameraTween=null;this.lastExploreZoom=.85;this.minimap=null;this.selectedFaunaId=null;this.playerFacing='down';this.playerAttackCooldown=0;this.playerCombo=0;this.pathfindingCalls=0;this.collisionChecks=0;this.goalEvaluations=0;this.aiCostSamples=[];this.frameSamples=[];this.lastEcologyDebugAt=0;this.lastUpdateNow=0;}
   preload(){
+    this.load.spritesheet('seated-legs','/assets/npc/seated-legs.png',{frameWidth:64,frameHeight:96});
     this.load.spritesheet('martial-arms','/assets/items/martial-arms.png',{frameWidth:24,frameHeight:32});
     this.load.image('commerce-items','/assets/items/inventory-icons.png');
     this.load.atlas(VAN_KIEM_TEXTURE,'/assets/van-kiem/cinematic.png','/assets/van-kiem/cinematic.json');
@@ -331,6 +337,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     this.auctionPoint=installAuctionExterior(this);
     this.markers.push({id:AUCTION_BUILDING,...this.auctionPoint,region:'city'});
     this.roadLayer=this.map.layers.find(layer=>layer.name==='Roads');
+    this.westTrailTrafficLayer=this.map.layers.find(layer=>layer.name==='WestTrailLink');
     this.navCell=16;
     this.navCols=this.map.widthInPixels/this.navCell;
     this.navRows=this.map.heightInPixels/this.navCell;
@@ -370,6 +377,7 @@ export class RebuildWorldScene extends Phaser.Scene {
         narrowPassages.push({id:'east-river-bridge',a:{x:x-clear,y},b:{x:x+clear,y},clear});
     }
     this.passageTraffic=new PassageTraffic(narrowPassages,p=>this.footprintTerrainOpen(p.x,p.y,11,6));
+    this.trafficZones=new NpcTrafficZones(this);
     window.__worldBoot?.setPhase('map','complete');window.__worldBoot?.setPhase('population','running');
     if(this.paperDollPreview)this.paperDollRegistry=this.cache.json.get('npc-paperdoll-presets');
     try{this.initPopulation();window.__worldBoot?.setPhase('population','complete')}catch(error){window.__worldBoot?.setPhase('population','failed',error.stack||error.message);throw error}
@@ -378,7 +386,8 @@ export class RebuildWorldScene extends Phaser.Scene {
     this.groundOccupancy=new GroundOccupancy((x,y,hw,hh,body)=>body.floor===1?this.ramparts.open(x,y,hw,hh):
       this.footprintTerrainOpen(x,y,hw,hh,body.category===2&&body.floor!==2,body.floor===2));
     this.syncGroundOccupancy();
-    this.workstations=new WorkstationSlots((npc,x,y)=>this.groundPositionOpen(npc,x,y),(a,b)=>this.canReachPoint(a,b));
+    this.workstations=new WorkstationSlots((npc,x,y)=>this.groundPositionOpen(npc,x,y),(a,b)=>this.canReachPoint(a,b),
+      (npc,point)=>!['rest','socialize'].includes(npc.goalAction)||this.trafficZones.clear(point));
     this.initFauna();
     this.westTreasures=new WestTreasures(this);
     this.syncGroundOccupancy();
@@ -441,7 +450,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     const params=new URLSearchParams(location.search),initial=params.get('region');
     if(params.has('sectDebug'))this.drawSectCourtyards();
     this.gotoRegion(initial&&(this.markerRegion(initial)||this.markers.some(m=>m.id===initial))?initial:'city',false);
-    this.initPossessionHud();this.merchants=new WorldMerchants(this);this.society=new WorldSociety(this);this.westWilds=new WestWilds(this);this.daylight=new WorldDaylight(this);
+    this.initPossessionHud();this.livingKnowledge=new LivingWorldIntelligence(this);this.merchants=new WorldMerchants(this);this.society=new WorldSociety(this);this.westWilds=new WestWilds(this);this.daylight=new WorldDaylight(this);
     this.merchantPanel=new MerchantPanel(this);this.sectCampus.mount();this.bindAppearanceSync();this.restorePossession();
     this.recovery=new WorldRecovery(this);
     this.expeditions=new Expeditions(this);
@@ -452,6 +461,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     this.opportunities=new HeavenOpportunities(this);
     mountMartialGallery(this);
     if(this.lifeDirector)this.populationLivelihoods=new PopulationLivelihoods(this);
+    initializeSilverAudit(this.populationWorld);
     this.socialVisuals=new SocialVisuals(this);
     this.inspector=new WorldEntityInspector(this);
     this.veinOverlay=new SpiritVeinOverlay(this);
@@ -466,6 +476,8 @@ export class RebuildWorldScene extends Phaser.Scene {
       getSectCampus:()=>this.sectCampus.snapshot(),
       getSociety:()=>this.society.report(),
       getCityGuards:()=>this.guardDebug.snapshot(),
+      getNpcTraffic:id=>this.inspectNpcTraffic(id),
+      setTrafficDebug:visible=>this.setTrafficDebug(visible),
       getTravelDiagnostics:()=>[...this.scheduler.byId.values()].map(e=>({id:e.npc.id,walked:e.walked??0,repaths:e.repaths??0,
         oscillations:e.oscillations??0,recoveries:e.recoveries??0,abandoned:e.abandonedRoutes??0,maxStuckMs:e.maxStuckMs??0,
         blocked:Boolean(e.npc.pathBlocked),reason:e.routeFailure??e.passageWait??null})),
@@ -486,6 +498,7 @@ export class RebuildWorldScene extends Phaser.Scene {
       getWestGateTraffic:()=>this.getWestGateTraffic(),
       getFlightState:()=>this.getFlightState(),
       getMonsterMovement:()=>this.getMonsterMovement(),getPerformance:()=>this.performancePanel.snapshot(),getGroundDiagnostics:()=>this.getGroundDiagnostics(),
+      getSilverAudit:()=>silverOverview(this.populationWorld),
       getNpcAppearanceReport:()=>this.npcAppearanceFleet?.report()??{legacy:this.populationWorld.npcs.length},
       getWeaponState:()=>this.getWeaponState(),equipPossessedWeapon:id=>this.equipPossessedWeapon(id),attackTest:new URLSearchParams(location.search).has('testMode')?(targetId,skill=false)=>this.performPossessedAttack(targetId,skill):undefined,
       getModularAppearanceState:()=>this.getModularAppearanceState(),getPaperDollAppearanceState:()=>this.getPaperDollAppearanceState(),
@@ -557,7 +570,8 @@ export class RebuildWorldScene extends Phaser.Scene {
     this.initLivingTimber();
     this.populationSimulation=new AutonomousNPCSystem(this.populationWorld.npcs,event=>{const id=`population-event:${this.populationWorld.clock.day}:${this.populationWorld.clock.minute}:${event.type}:${event.actorId??''}:${this.populationWorld.events.length}`;this.populationWorld.events.push({id,...event});if(event.type==='npc-breakthrough'||event.type==='npc-minor-advance')this.requestBackgroundSave();if(this.populationWorld.events.length>400)this.populationWorld.events.shift()},this.populationWorld,(a,b)=>!blocksGroundCombat(a)&&!aboveGroundCombat(b)&&this.clearCombatLine(a,b),
       (npc,side,shop,item,count)=>this.merchants?.redirect(npc,side,shop,item,count)??{ok:false,message:'Chưa có quầy.'},
-      npc=>this.cultivation?.request(npc)??false,npc=>this.merchants?.dutyFor(npc),npc=>this.ramparts.routine(npc));
+      npc=>this.cultivation?.request(npc)??false,npc=>this.merchants?.dutyFor(npc),npc=>this.ramparts.routine(npc),
+      npc=>this.cultivation?.localQi(npc).factor??1);
     for(const npc of this.populationWorld.npcs)this.addPopulationActor(npc);
     this.nameplates=new WorldNameplates(this);
     if(CHARACTER_RIG_PREVIEW&&!this.paperDollPreview&&this.textures.exists('rig-variants')) {
@@ -600,6 +614,9 @@ export class RebuildWorldScene extends Phaser.Scene {
   }
   removePopulationActor(n){
     this.workstations.release(n.id);
+    this.cultivation?.spots.release(n);
+    this.cultivation?.spots.memory.delete(n.id);
+    this.passageTraffic.release(n.id);
     this.npcRoutes.delete(n.id);
     this.scheduler.byId.delete(n.id);
     const rig=this.npcAppearanceFleet?.entries.get(n.id);
@@ -780,6 +797,8 @@ export class RebuildWorldScene extends Phaser.Scene {
     }
     const world=this.populationWorld;
     ensureFauna(world,this.faunaZones,(z,x,y,species,rank)=>this.faunaSpawnOpen(z,x,y,species,rank));
+    this.faunaLife=new WorldFaunaLife(this);
+    for(const beast of world.environment.fauna)if(beast.alive)ensureFaunaLife(world,beast);
     this.monsterMovement=new MonsterMovement(this.groundOccupancy,this.faunaZones,{
       safe:point=>this.monsterSafe(point),water:(x,y,w,h)=>this.monsterWater(x,y,w,h)
     });
@@ -830,7 +849,10 @@ export class RebuildWorldScene extends Phaser.Scene {
         if(move){Object.assign(target,move);sprite.setPosition(move.x,move.y);this.resetNpcRoute(target);}
       },
       effect:(target,effect,source,now)=>{if(!this.monsterSafe(target))applyMonsterCondition(target,effect,source,now);},
-      avoid:(target,beast)=>{if(target.id!==this.possessedNpcId)this.evadeFauna(target,beast,this.faunaNow())},
+      avoid:(target,beast)=>this.livingKnowledge?.respond(target,beast,this.populationWorld.environment.faunaClockMs),
+      perceive:(beast,target,at,pack,provoked)=>this.livingKnowledge?.foresee(beast,target,at,pack,provoked)??'attack',
+      survival:(beast,zone,at)=>this.faunaLife.system.plan(beast,zone,at),
+      interruptSurvival:beast=>this.faunaLife.system.interrupt(beast),
       threat:(target,beast)=>target.id!==this.possessedNpcId&&(((beast.realmIndex??Number(beast.rank==='elite'))>target.realmIndex)||
         (target.populationRole!=='hunter'&&(target.hp<75||(target.aiProfile?.axes.courage??40)<46))),
       sound:(skill,pos)=>this.monsterVisuals.sound(skill,pos),
@@ -903,9 +925,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     this.cultivation?.interrupt(target);
     if(target.flight)this.flyingSword.land(target);
     target.safety=Math.max(0,target.safety-7);
-    if(cfg&&!this.expeditions?.has(target)&&target.id!==this.possessedNpcId&&target.hp>0&&
-      (target.populationRole!=='hunter'||target.hp<cultivationStats(target).hpMax*.48)&&!this.martialCombat?.willStand(target,cfg))
-      this.evadeFauna(target,cfg,this.faunaNow());
+    this.livingKnowledge?.respond(target,cfg,this.populationWorld.environment.faunaClockMs);
     faunaEvent(this.populationWorld,eventId,'fauna-retaliation',source,target.id,`${target.name} chịu ${damage} sát thương từ yêu thú.`);
     if(target.hp===0){
       target.alive=false;target.deathCause=cfg?'Bị '+faunaName(cfg)+' hạ':'Bị đòn yêu thú hạ';
@@ -926,7 +946,11 @@ export class RebuildWorldScene extends Phaser.Scene {
       for(const zone of this.faunaZones.filter(z=>z.spread))result.spawned.push(...refillWesternFauna(this.populationWorld,zone,spawnOpen));
     }
     if(!result.spawned.length&&!result.cancelled.length&&!result.failed.length)return;
-    for(const beast of result.spawned)this.createFaunaSprite(beast);
+    for(const beast of result.spawned){
+      const zone=this.faunaZones.find(z=>z.zoneId===beast.zoneId);
+      if(zone)recruitFauna(this.populationWorld,beast,faunaHabitat(zone,beast.species)??zone);
+      this.createFaunaSprite(beast);
+    }
     this.pruneFaunaSprites();
     this.syncGroundOccupancy();this.requestBackgroundSave();
   }
@@ -983,7 +1007,16 @@ export class RebuildWorldScene extends Phaser.Scene {
     if(!point)return false;
     this.navigateCameraTo(point.x,point.y,'habitat',false,.97);return true;
   }
-  damageFaunaEntity(id,attackerId,damage,eventId,maxRange=52,skill){const attacker=this.populationWorld.npcs.find(n=>n.id===attackerId&&n.alive),target=this.populationWorld.environment?.fauna?.find(f=>f.id===id&&f.alive),playerAttack=attackerId===this.possessedNpcId;if(!attacker||(!playerAttack&&attacker.populationRole!=='hunter')||!target||Math.hypot(attacker.x-target.x,attacker.y-target.y)>maxRange)return{ok:false,reason:'attacker-or-range'};return this.applyFaunaDamage(target,attacker,damage,eventId,Boolean(skill),skill)}
+  damageFaunaEntity(id,attackerId,damage,eventId,maxRange=52,skill){
+    const attacker=this.populationWorld.npcs.find(n=>n.id===attackerId&&n.alive);
+    const target=this.populationWorld.environment?.fauna?.find(f=>f.id===id&&f.alive);
+    if(!attacker||!target||Math.hypot(attacker.x-target.x,attacker.y-target.y)>maxRange)return {ok:false,reason:'attacker-or-range'};
+    const decision=this.livingKnowledge?.active.get(attackerId);
+    const defending=attacker.decisionSlot==='defend:fauna'&&decision?.target===id&&decision.choice==='counter'&&
+      !this.monsterSafe(attacker)&&this.monsterLine(attacker,target);
+    if(attackerId!==this.possessedNpcId&&attacker.populationRole!=='hunter'&&!defending)return {ok:false,reason:'attacker-or-range'};
+    return this.applyFaunaDamage(target,attacker,damage,eventId,Boolean(skill),skill);
+  }
   damageModifiers(attacker,target){
     return {outgoing:this.martialCombat?.outgoing(attacker,1)??1,shield:1-(this.martialCombat?.guard(target,1)??1)};
   }
@@ -1037,7 +1070,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     }
     if((this.nextHuntAt??0)<=env.faunaClockMs){
       this.nextHuntAt=env.faunaClockMs+400;
-      this.tickHunters(this.faunaNow());this.syncFaunaDrops();
+      this.livingKnowledge?.tick(env.faunaClockMs);this.tickHunters(this.faunaNow());this.syncFaunaDrops();
     }
     for(const beast of env.fauna){
       const state=this.monsterMovement.states.get(beast.id);
@@ -1048,7 +1081,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     this.refreshFaunaVisibility();
   }
   evadeFauna(npc,beast,now){
-    if(npc.goalAction==='flee'&&now<(npc.faunaEvadeUntil??0)&&Math.hypot(npc.x-npc.actionTarget.x,npc.y-npc.actionTarget.y)>20)return;
+    if(npc.goalAction==='flee'&&npc.actionTarget&&now<(npc.faunaEvadeUntil??0)&&Math.hypot(npc.x-npc.actionTarget.x,npc.y-npc.actionTarget.y)>20)return;
     const dx=npc.x-beast.x,dy=npc.y-beast.y;
     const angle=Math.atan2(dy,dx);
     for(const distance of [154,96,54,28])for(const offset of [0,.6,-.6,1.2,-1.2]){
@@ -1084,7 +1117,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     return dealt/Math.max(1,theirs.base.hp)>=taken/Math.max(1,npc.hp)*.36/(risk*memory);
   }
   tickHunters(now){
-    const world=this.populationWorld,env=world.environment,day=world.clock.day,hunters=world.npcs.filter(n=>n.alive&&!n.underground&&n.populationRole==='hunter'&&n.id!==this.possessedNpcId&&!this.expeditions?.has(n)&&!this.westTreasures?.directs(n)&&!this.recovery?.drives(n)&&!n.marketVisit&&!n.decisionSlot?.startsWith('sect-campus:')&&!this.sectCampus?.orderFor(n));
+    const world=this.populationWorld,env=world.environment,day=world.clock.day,hunters=world.npcs.filter(n=>n.alive&&!n.underground&&n.populationRole==='hunter'&&n.id!==this.possessedNpcId&&!this.livingKnowledge?.active.has(n.id)&&!this.expeditions?.has(n)&&!this.westTreasures?.directs(n)&&!this.recovery?.drives(n)&&!n.marketVisit&&!n.decisionSlot?.startsWith('sect-campus:')&&!this.sectCampus?.orderFor(n));
     for(const h of hunters){
       if(h.faunaHuntLimitDay!==day){h.faunaHuntLimitDay=day;h.faunaHuntsToday=0;}
       const stats=cultivationStats(h),tolerance=hunterTolerance(h,stats.hpMax,stats.attack+stats.defense+h.realmIndex*8);
@@ -1193,8 +1226,8 @@ export class RebuildWorldScene extends Phaser.Scene {
     const auctionTarget=this.weeklyAuction?.directives(npc);
     if(auctionTarget&&npc.goalAction==='travel')return auctionTarget;
     if(npc.emigration||npc.minor||this.populationLivelihoods?.directs(npc))return npc.actionTarget;
-    if(npc.decisionSlot?.startsWith('civic:')||this.expeditions?.has(npc)||this.recovery?.drives(npc)||this.westTreasures?.directs(npc)||this.westWilds?.directs(npc)||npc.decisionSlot?.startsWith('society:'))return npc.actionTarget;
-    if(npc.decisionSlot?.startsWith('sect-campus:'))return npc.decisionSlot==='sect-campus:array'&&npc.meditationSpot||npc.actionTarget;
+    if(npc.decisionSlot==='profession:herb-scout'||npc.decisionSlot==='defend:fauna'||npc.decisionSlot?.startsWith('civic:')||this.expeditions?.has(npc)||this.recovery?.drives(npc)||this.westTreasures?.directs(npc)||this.westWilds?.directs(npc)||npc.decisionSlot?.startsWith('society:'))return npc.actionTarget;
+    if(npc.decisionSlot?.startsWith('sect-campus:'))return ['sect-campus:array','sect-campus:retreat'].includes(npc.decisionSlot)&&npc.meditationSpot||npc.actionTarget;
     if(npc.lawResponse?.status==='responding'||npc.lawResponse?.status==='at-scene'){
       const target=this.scheduler?.byId.get(npc.lawResponse.targetId)?.npc;
       if(target?.alive)return {x:target.x,y:target.y};
@@ -1222,10 +1255,12 @@ export class RebuildWorldScene extends Phaser.Scene {
     }
     if(npc.goalAction==='rest'){
       if(npc.decisionSlot==='guard-relief')return npc.actionTarget;
+      const recovery=this.scheduler?.byId.get(npc.id)?.quietTarget;
+      if(recovery?.key==='route-recovery'&&recovery.point&&this.scheduler.time<recovery.until)return recovery.point;
       const slot=this.workstations?.claims.get(npc.id);
       if(slot?.action==='rest'&&slot.refuge)return{x:slot.anchorX,y:slot.anchorY,refuge:true};
       const threatened=this.groundOccupancy&&[...this.groundOccupancy.near(npc.x,npc.y,88)].some(body=>FAUNA_IDS.includes(body.actor.species));
-      if(npc.pathBlocked&&npc.fatigue>=84&&!threatened)return{x:npc.x,y:npc.y,refuge:true};
+      if(npc.pathBlocked&&npc.fatigue>=84&&!threatened&&this.trafficZones?.clear(npc))return{x:npc.x,y:npc.y,refuge:true};
       return npc.home??npc.actionTarget;
     }if(npc.goalAction==='eat'&&!npc.faunaHuntTargetId){if(npc.inventory.some(i=>(i.itemId==='ration'||i.itemId==='deer_meat')&&i.count>0))return npc.actionTarget;const factions=this.populationWorld.factions;
       if(npc.home&&factions.some(f=>(f.name===npc.faction||f.id==='qingyun-village')&&f.treasury.some(i=>i.itemId==='ration'&&i.count>0)))return npc.home;
@@ -1438,7 +1473,10 @@ export class RebuildWorldScene extends Phaser.Scene {
       for(const npc of world.npcs)if(!npc.underground)reviewMeditation(this,npc,world.clock.day*1440+world.clock.minute);
       this.cultivation?.tick();
       const professionWorld={...world,npcs:world.npcs.filter(n=>n.id!==this.possessedNpcId&&!n.underground&&!n.decisionSlot?.startsWith('civic:'))};
-      tickWorldRebuildProfessionWork(professionWorld,world.commissionBoard??{x:2928,y:2160},(from,to)=>this.canReachPoint(from,to));
+      this.herbSurvey??={habitats:this.markers.filter(m=>['forest-outer','south-outskirts','sect-yard','old-road-rest','outer-forest-entry'].includes(m.id)),
+        danger:(n,p)=>this.cultivation.danger(n,p),visible:(n,p)=>this.monsterLine(n,p),
+        walkable:p=>this.footprintTerrainOpen(p.x,p.y,9,5)&&!this.monsterWater(p.x,p.y)};
+      tickWorldRebuildProfessionWork(professionWorld,world.commissionBoard??{x:2928,y:2160},(from,to)=>this.canReachPoint(from,to),this.herbSurvey);
       this.sectCampus.tick();
       this.society?.tick();
       this.westWilds?.tick();
@@ -1450,6 +1488,8 @@ export class RebuildWorldScene extends Phaser.Scene {
       this.weeklyAuction?.tick();
       this.underground?.tick();
       this.opportunities?.tick();
+      auditSilver(world,'Hoạt động kinh tế trong phút');
+      if(world.clock.minute%120===0)this.faunaLife?.prune(this.faunaNow());
       if(world.clock.minute%10===0)this.updateLivingTimber();
       this.refreshLivingTimber();
       this.refreshProfessionVisuals();
@@ -1481,12 +1521,17 @@ export class RebuildWorldScene extends Phaser.Scene {
         this.scheduler.finishDecision(entry);decisions++;continue;
       }
       const eligible=entry.workKey===npc.goalAction+':'+target.x+':'+target.y;
+      const minute=world.clock.day*1440+world.clock.minute;
+      if(minute>=(entry.knowledgeDue??0)){
+        this.livingKnowledge?.observe(npc,minute);entry.knowledgeDue=minute+24;
+      }
       evaluations++;
       this.populationSimulation.tickNpc(npc,entry.minutes,world.clock.day,world.clock.minute,eligible&&!npc.flight&&!npc.wallLevel&&!entry.rampartJob&&!entry.waitingForSlot&&
+        (npc.goalAction!=='cultivate'||Boolean(npc.meditationSpot))&&
         !npc.decisionSlot?.startsWith('society:')&&
-        (!npc.decisionSlot?.startsWith('sect-campus:')||['sect-campus:array','sect-campus:home'].includes(npc.decisionSlot))?entry.workMinutes:0);
+        (!npc.decisionSlot?.startsWith('sect-campus:')||['sect-campus:array','sect-campus:retreat','sect-campus:home'].includes(npc.decisionSlot))?entry.workMinutes:0);
       const goal=this.resolveWorkstation(entry,this.setNpcGoalTarget(npc));
-      if(goal&&Math.hypot(npc.actionTarget.x-goal.x,npc.actionTarget.y-goal.y)>4)npc.actionTarget={x:goal.x,y:goal.y};
+      if(goal&&(!npc.actionTarget||Math.hypot(npc.actionTarget.x-goal.x,npc.actionTarget.y-goal.y)>4))npc.actionTarget={x:goal.x,y:goal.y};
       this.scheduler.finishDecision(entry);
       decisions++;
     }
@@ -1524,7 +1569,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     if(this.ecologyDebugSection&&!this.ecologyDebugSection.hidden&&time-this.lastEcologyDebugAt>900){
       this.lastEcologyDebugAt=time;this.renderEcologyDebug();
     }
-    if(!this.populationDebug.hidden&&time-(this.guardDebugSampleAt??0)>=1100){this.guardDebugSampleAt=time;this.renderPopulationDebug();}
+    if(!this.populationDebug.hidden&&time-(this.guardDebugSampleAt??0)>=1100){this.guardDebugSampleAt=time;this.renderPopulationDebug();this.renderNpcTrafficInspector();}
     this.guardDebug.update(time);
     if(this.populationSaveTick>=6500){this.populationSaveTick%=6500;this.requestBackgroundSave()}
   }
@@ -1543,6 +1588,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     entry.retryAt=0;entry.retryTarget=null;entry.travelWatch=null;entry.blockedSince=undefined;
     entry.detour=null;entry.bypass=null;entry.seatedBlockedAt=undefined;entry.seatedWaitUntil=0;
     entry.velocity=null;entry.speed=0;entry.passageWait=undefined;entry.navigateAround=null;entry.trafficYield=null;entry.navigationGoal=null;entry.allowStaticRoute=false;
+    entry.gateRecovery=null;entry.lastCrowdRetry=null;entry.crowdRouteRetryAt=0;
     const claim=this.workstations.claims.get(npc.id);
     if(claim&&(claim.action!==npc.goalAction||npc.marketVisit||this.merchants?.station(npc))){
       this.workstations.release(npc.id);entry.waitingForSlot=false;
@@ -1553,7 +1599,11 @@ export class RebuildWorldScene extends Phaser.Scene {
     if(!npc.alive||npc.id===this.possessedNpcId||npc.flight||npc.skyStep||npc.wallLevel||entry.rampartJob||!target)return;
     const movingTarget=npc.faunaHuntTargetId||npc.lawResponse||npc.decisionSlot?.startsWith('board:');
     if(entry.confirmedGoal!==npc.goalAction||!movingTarget&&Math.hypot(target.x-entry.confirmedX,target.y-entry.confirmedY)>8){
-      if(entry.confirmedGoal!==undefined)this.resetNpcRoute(npc);
+      if(entry.confirmedGoal!==undefined){
+        entry.previousGoal=entry.confirmedGoal;
+        entry.transitionReason=npc.aiDecision?.reason??npc.shortGoal;
+        this.resetNpcRoute(npc);
+      }
       entry.confirmedGoal=npc.goalAction;entry.confirmedX=target.x;entry.confirmedY=target.y;
     }
     this.confirmNpcAction(entry);
@@ -1565,7 +1615,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     const tolerance=goal==='cultivate'?7:this.merchants?.station(npc)||this.workstations.claims.has(npc.id)?12:25;
     const arrived=Math.hypot(npc.x-target.x,npc.y-target.y)<=tolerance+.01;
     if(goal==='commission'&&npc.professionTask?.state==='working'&&npc.action==='work')return;
-    npc.action=goal==='idle'?'idle':arrived&&!entry.waitingForSlot?goal:'travel';
+    npc.action=arrived&&!entry.waitingForSlot?goal==='cultivate'&&!npc.meditationSpot?'idle':goal:'travel';
   }
   resolveWorkstation(entry,goal){
     const {npc}=entry;
@@ -1573,7 +1623,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     if(this.expeditions?.has(npc)||npc.wallLevel||this.ramparts.wantsDuty(npc)>=0){
       this.workstations.release(npc.id);this.cultivation.spots.release(npc);entry.waitingForSlot=false;return goal;
     }
-    if(npc.decisionSlot?.startsWith('society:')||npc.decisionSlot?.startsWith('sect-campus:')&&npc.decisionSlot!=='sect-campus:array'){
+    if(npc.decisionSlot?.startsWith('society:')||npc.decisionSlot?.startsWith('sect-campus:')&&!['sect-campus:array','sect-campus:retreat'].includes(npc.decisionSlot)){
       this.workstations.release(npc.id);this.cultivation.spots.release(npc);entry.waitingForSlot=false;return goal;
     }
     if(npc.tribulation||npc.marketVisit||this.merchants?.station(npc)||npc.decisionSlot?.startsWith('shop-wait:')){
@@ -1583,23 +1633,109 @@ export class RebuildWorldScene extends Phaser.Scene {
     if(npc.goalAction==='cultivate'){
       this.workstations.release(npc.id);
       const spot=this.cultivation.spots.reserve(npc);
-      entry.waitingForSlot=!spot;
-      if(spot)return spot;
+      if(spot){entry.waitingForSlot=false;return spot;}
       npc.shortGoal='Đang chờ chỗ đả tọa trống';
-      return null;
+      return this.quietNpcTarget(entry,npc,'meditation-wait');
     }
     this.cultivation.spots.release(npc);
     const eatingOwn=npc.goalAction==='eat'&&npc.inventory.some(i=>i.count>0&&(i.itemId==='ration'||i.itemId==='deer_meat'));
     if(eatingOwn||npc.timberSourceId||npc.faunaHuntTargetId||npc.lawResponse?.status==='responding'||npc.decisionSlot?.startsWith('mandate:')){
       this.workstations.release(npc.id);entry.waitingForSlot=false;return goal;
     }
+    if(npc.goalAction==='idle'){
+      this.workstations.release(npc.id);
+      const social=(npc.aiProfile?.axes.sociability??0)>=60;
+      return this.quietNpcTarget(entry,social?goal:npc,`idle:${npc.decisionSlot??''}`,!social);
+    }
+    if(['rest','socialize'].includes(npc.goalAction)&&(!goal||!this.trafficZones.clear(goal))){
+      goal=this.quietNpcTarget(entry,goal??npc,npc.goalAction);
+      if(!goal){this.workstations.release(npc.id);return null;}
+    }
     const current=this.workstations.claims.get(npc.id);
     const retryNearSlot=current&&goal&&this.scheduler.time-(entry.lastSlotRetry??0)>12000&&
       npc.pathBlocked&&Math.hypot(npc.x-current.x,npc.y-current.y)<95;
     if(retryNearSlot)entry.lastSlotRetry=this.scheduler.time;
-    const slot=this.workstations.reserve(npc,goal,Boolean(retryNearSlot));
+    let slot=this.workstations.reserve(npc,goal,Boolean(retryNearSlot));
+    if(!slot&&goal&&['rest','socialize'].includes(npc.goalAction)){
+      const alternative=this.quietNpcTarget(entry,npc,`${npc.goalAction}-overflow`,true);
+      if(alternative)slot=this.workstations.reserve(npc,alternative);
+      if(!slot){entry.waitingForSlot=true;return null;}
+    }
     entry.waitingForSlot=Boolean(goal&&!slot);
     return slot;
+  }
+  quietNpcTarget(entry,anchor,key,seek=false){
+    const {npc}=entry,previous=entry.quietTarget;
+    if(previous?.key===key&&this.scheduler.time<previous.until&&(!anchor||Math.hypot(anchor.x-previous.x,anchor.y-previous.y)<210)){
+      entry.waitingForSlot=!previous.point;
+      return previous.point;
+    }
+    const point=this.trafficZones.quiet(npc,anchor,seek);
+    entry.quietTarget={key,x:anchor?.x??npc.x,y:anchor?.y??npc.y,point,until:this.scheduler.time+(point?25000:2800)};
+    entry.waitingForSlot=!point;
+    return point;
+  }
+  inspectNpcTraffic(id=this.selectedNpcId){
+    const entry=this.scheduler.byId.get(id);
+    if(!entry)return null;
+    const n=entry.npc,route=this.npcRoutes.get(id),reserve=this.cultivation.spots.reserved.get(id);
+    return {id,name:n.name,profession:n.profession,action:n.action,goal:n.goalAction,previousGoal:entry.previousGoal,
+      reason:entry.transitionReason??n.aiDecision?.reason??n.shortGoal,destination:n.actionTarget,waypoint:entry.navigationGoal,
+      route:route?.points.slice(n.routeIndex)??[],stoppedMs:entry.travelWatch?this.scheduler.time-entry.travelWatch.since:0,
+      waiting:entry.passageWait??(entry.waitingForSlot?'slot':null),failures:entry.routeFailures??0,
+      blocked:entry.routeFailure??entry.blockerId??null,zone:this.trafficZones.at(n.x,n.y)?.kind??null,
+      destinationZone:n.actionTarget?this.trafficZones.at(n.actionTarget.x,n.actionTarget.y)?.kind??null:null,
+      density:this.trafficZones.density(n,n),meditation:reserve?entry.meditationReason??null:null,
+      reservation:reserve??this.workstations.claims.get(id)??null};
+  }
+  renderNpcTrafficInspector(){
+    const section=this.populationDebug.querySelector('section');
+    if(section.hidden)return;
+    const row=this.inspectNpcTraffic(),panel=document.createElement('div'),toggle=document.createElement('button');
+    toggle.textContent=this.trafficGraphics?.visible?'Tắt lớp giao thông · F4':'Bật lớp giao thông · F4';
+    toggle.onclick=()=>{this.setTrafficDebug(!this.trafficGraphics?.visible);toggle.textContent=this.trafficGraphics.visible?'Tắt lớp giao thông · F4':'Bật lớp giao thông · F4';};
+    panel.append(toggle);
+    if(row){
+      const text=document.createElement('p'),point=p=>p?`${Math.round(p.x)}, ${Math.round(p.y)}`:'—';
+      text.textContent=`${row.previousGoal??'—'} → ${row.action}/${row.goal} · ${row.reason??'—'}\n`+
+        `Đích ${point(row.destination)} · waypoint ${point(row.waypoint)} · ${row.route.length} đoạn\n`+
+        `Đứng ${(row.stoppedMs/1000).toFixed(1)}s · chờ ${row.waiting??'—'} · lỗi đường ${row.failures} · ${row.blocked??'—'}\n`+
+        `Vùng ${row.zone??'thường'} → ${row.destinationZone??'thường'} · ${row.density} NPC gần\n`+
+        `Giữ chỗ ${point(row.reservation)} · ${row.meditation?.reason??'—'}${row.meditation?` · linh khí ×${row.meditation.qi}`:''}`;
+      text.style.whiteSpace='pre-line';panel.append(text);
+    }
+    section.append(panel);
+  }
+  setTrafficDebug(visible){
+    this.trafficGraphics??=this.add.graphics().setDepth(48000);
+    this.trafficGraphics.setVisible(Boolean(visible));
+    this.renderTrafficDebug();
+    return this.trafficGraphics.visible;
+  }
+  renderTrafficDebug(){
+    const g=this.trafficGraphics;
+    if(!g?.visible)return;
+    g.clear();
+    const view=this.cameras.main.worldView,zones=this.trafficZones,tile=zones.tile;
+    g.fillStyle(0xc98d37,.17);
+    for(let y=Math.max(0,Math.floor(view.top/tile));y<Math.ceil(view.bottom/tile);y++){
+      for(let x=Math.max(0,Math.floor((view.left+this.westOffsetX)/tile));x<Math.ceil((view.right+this.westOffsetX)/tile);x++){
+        if(zones.roadAt(y,x))g.fillRect(x*tile-this.westOffsetX,y*tile,tile,tile);
+      }
+    }
+    g.lineStyle(2,0xffbc50,.8);
+    for(const z of zones.zones)if(z.x<view.right&&z.y<view.bottom&&z.x+z.width>view.left&&z.y+z.height>view.top)
+      g.strokeRect(z.x,z.y,z.width,z.height);
+    g.fillStyle(0x73f2ae,.8);
+    for(const p of this.cultivation.spots.reserved.values())if(view.contains(p.x,p.y))g.fillCircle(p.x,p.y,7);
+    const inspect=this.inspectNpcTraffic(),n=inspect&&this.scheduler.byId.get(inspect.id).npc;
+    if(!n)return;
+    g.lineStyle(2,0x73eaff,.9);
+    g.beginPath();g.moveTo(n.x,n.y);
+    for(const p of inspect.route)g.lineTo(p.x,p.y);
+    if(inspect.waypoint)g.lineTo(inspect.waypoint.x,inspect.waypoint.y);
+    g.strokePath();
+    if(inspect.destination)g.strokeCircle(inspect.destination.x,inspect.destination.y,9);
   }
   yieldNpcTraffic(entry,sprite,blocker){
     const {npc}=entry, grid=this.groundOccupancy, time=this.scheduler.time;
@@ -1662,6 +1798,19 @@ export class RebuildWorldScene extends Phaser.Scene {
       !this.groundPositionOpen(npc,slot.x,slot.y);
     if(stuckFor<10000&&!occupiedSlot)return false;
     if(time<(entry.recoveryDecisionAt??0))return false;
+    if(!passage&&!entry.rampartJob&&!entry.navigateAround&&['gate','bridge','sect-gate'].includes(this.trafficZones.at(npc.x,npc.y)?.kind)&&
+      npc.actionTarget&&Math.hypot(npc.x-target.x,npc.y-target.y)>96){
+      const grid=this.groundOccupancy,body=grid.bodies.get(npc.id),original=npc.actionTarget;
+      const count=entry.gateRecovery?.target===original?entry.gateRecovery.count:0;
+      const bay=count<2&&body&&this.trafficZones.nearby(npc,npc,[28,44,62]).find(p=>this.trafficZones.clear(p)&&grid.clearSegment(body,npc,p));
+      if(bay){
+        entry.gateRecovery={target:original,count:count+1};
+        entry.navigateAround={...bay,target:original,until:time+3600};
+        entry.recoveryDecisionAt=time+5600;
+        entry.travelWatch=null;this.npcRoutes.delete(npc.id);npc.routeIndex=0;
+        return true;
+      }
+    }
     if(npc.meditationSpot&&Math.hypot(npc.x-npc.meditationSpot.x,npc.y-npc.meditationSpot.y)<80){
       const spots=this.cultivation.spots,old=npc.meditationSpot;
       const body=this.groundOccupancy.bodies.get(npc.id);
@@ -1724,7 +1873,9 @@ export class RebuildWorldScene extends Phaser.Scene {
     const stationBlocked=this.merchants?.replanStation(npc);
     npc.pathBlocked=false;npc.actionProgress=0;npc.decisionSlot=undefined;
     npc.goalAction='rest';npc.action='idle';npc.shortGoal=stationBlocked?'Lối tới cửa hàng bị chặn · sẽ thử lại':'Tạm nghỉ sau khi tuyến đường bị chặn';
-    npc.actionTarget=npc.home&&this.canReachPoint(npc,npc.home)?{...npc.home}:{x:npc.x,y:npc.y};
+    const home=npc.home&&this.canReachPoint(npc,npc.home)?npc.home:null;
+    const refuge=this.quietNpcTarget(entry,home??npc,'route-recovery',!home);
+    if(refuge)npc.actionTarget={...refuge};
     return true;
   }
   moveAutonomousNpc(entry) {
@@ -1774,9 +1925,14 @@ export class RebuildWorldScene extends Phaser.Scene {
     if(!partyTravel&&!wallOrder&&!this.flightArena?.targets.has(npc.id)&&this.skyStep.consider(npc,finalTarget,this.scheduler.time))return true;
     if(!partyTravel&&!wallOrder&&this.flyingSword.consider(npc,finalTarget,{urgent}))return true;
     const alternate=entry.navigateAround;
-    const targetMatches=alternate&&alternate.until>this.scheduler.time&&Math.hypot(finalTarget.x-alternate.target.x,finalTarget.y-alternate.target.y)<12;
+    const targetMatches=alternate&&alternate.until>this.scheduler.time&&Math.hypot(finalTarget.x-alternate.target.x,finalTarget.y-alternate.target.y)<12&&
+      Math.hypot(npc.x-alternate.x,npc.y-alternate.y)>12;
+    if(alternate&&!targetMatches)entry.navigateAround=null;
     const localTarget=targetMatches?alternate:wallOrder?.target??(partyTravel?null:this.flyingSword.launchWaypoint(npc,finalTarget))??finalTarget;
-    const passage=this.passageTraffic.guide(npc,localTarget,this.scheduler.time);
+    const currentRoute=this.npcRoutes.get(npc.id);
+    const routeHint=currentRoute&&Math.hypot(currentRoute.target.x-localTarget.x,currentRoute.target.y-localTarget.y)<8
+      ?currentRoute.points:null;
+    const passage=this.passageTraffic.guide(npc,localTarget,this.scheduler.time,routeHint,npc.routeIndex);
     entry.passageWait=passage?.wait?passage.id:undefined;
     if(passage?.wait&&!this.groundPositionOpen(npc,passage.target.x,passage.target.y)){
       sprite.setData('moving',false);
@@ -1798,7 +1954,7 @@ export class RebuildWorldScene extends Phaser.Scene {
         }
         entry.correctedTarget={x:target.x,y:target.y,candidate};
       }
-      if(entry.correctedTarget?.candidate){target=entry.correctedTarget.candidate;if(!wallOrder)npc.actionTarget=target;}
+      if(entry.correctedTarget?.candidate){target=entry.correctedTarget.candidate;if(!wallOrder&&localTarget===finalTarget)npc.actionTarget=target;}
     }
     entry.navigationGoal=passage?.wait||Math.hypot(npc.x-target.x,npc.y-target.y)<=(wallOrder?5:12)?null:target;
     if(this.checkTravelStall(entry,target,passage))return false;
@@ -1832,7 +1988,8 @@ export class RebuildWorldScene extends Phaser.Scene {
         const retryCrowd=entry.dynamicRepathUntil>this.scheduler.time;
         const nearTraffic=length<260&&(seatedNearby||Boolean(passage)||Boolean(npc.marketVisit)||
           this.passageTraffic.gates.some(g=>Math.hypot(sprite.x-g.x,sprite.y-g.y)<155));
-        route=this.populationRoute(npc,sprite,target,!entry.allowStaticRoute&&(retryCrowd||nearTraffic));
+        const allowCrowd=!entry.allowStaticRoute&&this.scheduler.time>=(entry.crowdRouteRetryAt??0);
+        route=this.populationRoute(npc,sprite,target,allowCrowd&&(retryCrowd||nearTraffic));
       }
       this.routeTimeThisFrame+=performance.now()-pathStart;
     }
@@ -2010,7 +2167,8 @@ export class RebuildWorldScene extends Phaser.Scene {
       return;
     }let dx=0,dy=0;if(this.keys?.A?.isDown||this.keys?.LEFT?.isDown)dx--;if(this.keys?.D?.isDown||this.keys?.RIGHT?.isDown)dx++;if(this.keys?.W?.isDown||this.keys?.UP?.isDown)dy--;if(this.keys?.S?.isDown||this.keys?.DOWN?.isDown)dy++;const rig=this.characterRigPreview?.npc===npc?this.characterRigPreview:null;const moving=!rig?.mount.locked&&!this.martialCombat?.rooted(npc)&&!this.martialCombat?.casts.has(npc.id)&&(!monsterRooted(npc,this.populationWorld.environment.faunaClockMs)||this.monsterSafe(npc))&&(dx!==0||dy!==0);if(moving){if(npc.manualMeditation)this.cultivation.interrupt(npc);this.heavenActions.stopFishing();this.cameraFollowSuspended=false;const length=Math.hypot(dx,dy);dx/=length;dy/=length;this.playerFacing=Math.abs(dx)>Math.abs(dy)?(dx<0?'left':'right'):(dy<0?'up':'down');const mounted=rig?.mount.attached;const speed=(mounted?(this.keys?.SHIFT?.isDown?234:155):(this.keys?.SHIFT?.isDown?178:118))*(npc.westPoison>=45?.78:1);const x=sprite.x+dx*speed*dt/1000,y=sprite.y+dy*speed*dt/1000;const move=mounted?rig.moveMounted(x,y):this.moveOnGround(npc,sprite,x,y);if(move){sprite.setPosition(move.x,move.y);npc.x=move.x;npc.y=move.y;sprite.setDepth(this.ramparts.depth(npc));npc.action='travel';npc.shortGoal='Đang được Thiên Đạo điều khiển';sprite.setData('moving',true);sprite.play(`${this.npcTextureFor(npc)}_walk_${this.playerFacing}`,true)}else{sprite.setData('moving',false);sprite.play(`${this.npcTextureFor(npc)}_idle_${this.playerFacing}`,true)}}else{sprite.setData('moving',false);npc.x=sprite.x;npc.y=sprite.y;sprite.play(`${this.npcTextureFor(npc)}_idle_${this.playerFacing}`,true)}if(!this.cameraFollowSuspended)this.cameras.main.centerOn(npc.x,npc.y-this.ramparts.height(npc));this.clampCamera();this.playerAttackCooldown=Math.max(0,this.playerAttackCooldown-dt/1000);this.playerSkillCooldown=Math.max(0,this.playerSkillCooldown-dt/1000);
     updateSkillStatus(this,npc);
-    if(!npc.wallLevel&&Phaser.Input.Keyboard.JustDown(this.keys.E)&&!this.weeklyAuction?.interactSurface(npc)&&!this.opportunities?.tryFind(npc,true)&&!this.underground?.enterNearby(npc)&&!this.westTreasures?.interact(npc)&&!this.westWilds?.interact(npc)&&!this.sectCampus.interact(npc)&&!this.merchantPanel?.interact(npc)){const drop=(this.populationWorld.environment.drops??[]).filter(d=>d.status==='ground').sort((a,b)=>Math.hypot(npc.x-a.x,npc.y-a.y)-Math.hypot(npc.x-b.x,npc.y-b.y))[0];if(!drop)this.worldPopulationToast('Không có vật phẩm rơi gần đây.');else if(Math.hypot(npc.x-drop.x,npc.y-drop.y)>32)this.worldPopulationToast('Tiến sát chiến lợi phẩm rồi nhấn E để nhặt.');else{const result=this.claimFaunaDropForNpc(drop.id,npc.id,`possessed-pickup:${createWorldUuid()}`);this.worldPopulationToast(result?`Đã nhặt ${result.itemId} ×${result.count} vào túi ${npc.name}.`:'Vật phẩm đã được nhặt hoặc không còn hợp lệ.');this.refreshHud()}}
+    if(npc.manualMeditation&&this.keys?.E?.isDown)this.cultivation.interrupt(npc);
+    if(!npc.wallLevel&&Phaser.Input.Keyboard.JustDown(this.keys.E)&&!this.weeklyAuction?.interactSurface(npc)&&!this.underground?.enterNearby(npc)&&!this.opportunities?.tryFind(npc,true)&&!this.westTreasures?.interact(npc)&&!this.westWilds?.interact(npc)&&!this.sectCampus.interact(npc)&&!this.merchantPanel?.interact(npc)){const drop=(this.populationWorld.environment.drops??[]).filter(d=>d.status==='ground').sort((a,b)=>Math.hypot(npc.x-a.x,npc.y-a.y)-Math.hypot(npc.x-b.x,npc.y-b.y))[0];if(!drop)this.worldPopulationToast('Không có vật phẩm rơi gần đây.');else if(Math.hypot(npc.x-drop.x,npc.y-drop.y)>32)this.worldPopulationToast('Tiến sát chiến lợi phẩm rồi nhấn E để nhặt.');else{const result=this.claimFaunaDropForNpc(drop.id,npc.id,`possessed-pickup:${createWorldUuid()}`);this.worldPopulationToast(result?`Đã nhặt ${result.itemId} ×${result.count} vào túi ${npc.name}.`:'Vật phẩm đã được nhặt hoặc không còn hợp lệ.');this.refreshHud()}}
     if(Phaser.Input.Keyboard.JustDown(this.keys.ESC))this.endPossession();}
   tickCityLaw(){
     const start=performance.now();
@@ -2068,7 +2226,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     if(entry)entry.repaths=(entry.repaths??0)+1;
     this.pathfindingCalls++;const cell=this.navCell,cols=this.navCols,rows=this.navRows,total=cols*rows,startX=Math.floor((sprite.x+this.westOffsetX)/cell),startY=Math.floor(sprite.y/cell),goalX=Math.floor((target.x+this.westOffsetX)/cell),goalY=Math.floor(target.y/cell),key=(x,y)=>y*cols+x;let start=key(startX,startY),goal=key(goalX,goalY);
     if(!Number.isFinite(target.x)||!Number.isFinite(target.y)||goalX<0||goalY<0||goalX>=cols||goalY>=rows){
-      if(entry){entry.retryAt=this.scheduler.time+1000;entry.routeFailure='outside-world';}
+      if(entry){entry.retryAt=this.scheduler.time+1000;entry.routeFailure='outside-world';entry.routeFailures=(entry.routeFailures??0)+1;}
       npc.pathBlocked=true;return null;
     }
     const body=this.groundOccupancy?.bodies.get(npc.id);
@@ -2084,7 +2242,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     const entered=cell=>this.routeEntryOpen(body,sprite,(cell%cols+.5)*this.navCell+this.worldMinX,(Math.floor(cell/cols)+.5)*this.navCell);
     if(this.navBlocked[start]||!this.routeFootprintOpen(body,start)||!entered(start)){const originX=start%cols,originY=Math.floor(start/cols),component=this.navComponentAt(sprite),candidates=[];for(let r=1;r<=6&&!candidates.length;r++)for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){const x=originX+dx,y=originY+dy;if(x<0||y<0||x>=cols||y>=rows)continue;const candidate=key(x,y);if(!this.navBlocked[candidate]&&this.navComponents[candidate]===component&&this.routeFootprintOpen(body,candidate)&&entered(candidate))candidates.push(candidate)}if(candidates.length)start=candidates.sort((a,b)=>Math.hypot(a%cols-originX,Math.floor(a/cols)-originY)-Math.hypot(b%cols-originX,Math.floor(b/cols)-originY))[0]}
     if(this.navBlocked[start]||!this.routeFootprintOpen(body,start)||!entered(start)||!this.navComponents[goal]||this.navComponents[start]!==this.navComponents[goal]){
-      if(entry){entry.retryAt=this.scheduler.time+1700;entry.routeFailure='disconnected';}
+      if(entry){entry.retryAt=this.scheduler.time+1700;entry.routeFailure='disconnected';entry.routeFailures=(entry.routeFailures??0)+1;}
       npc.pathBlocked=true;return null;
     }
     const workspace=this.routeWorkspace??={previous:new Int32Array(total),gScore:new Float32Array(total),
@@ -2118,7 +2276,8 @@ export class RebuildWorldScene extends Phaser.Scene {
     let points=[];if(visited[goal]===search){const cells=[];for(let at=goal;;at=previous[at]){cells.push(center(at));if(at===start)break}cells.reverse();points=[cells[0]];for(let i=1;i<cells.length-1;i++){const a=cells[i-1],b=cells[i],c=cells[i+1];if(Math.sign(b.x-a.x)!==Math.sign(c.x-b.x)||Math.sign(b.y-a.y)!==Math.sign(c.y-b.y))points.push(b)}if(cells.length>1)points.push(cells.at(-1));if(points.length>1&&avoidCrowd){const body=this.groundOccupancy.bodies.get(npc.id);
       if(!nearOpen(start)||body&&this.groundOccupancy.clearSegment(body,sprite,points[1]))points.shift();}}else{
       if(entry){entry.retryAt=this.scheduler.time+(avoidCrowd?620:2100);entry.routeFailure=avoidCrowd?'crowd':'unreachable';
-        if(avoidCrowd)entry.allowStaticRoute=true;}
+        entry.routeFailures=(entry.routeFailures??0)+1;
+        if(avoidCrowd){entry.allowStaticRoute=true;entry.crowdRouteRetryAt=this.scheduler.time+3600;}}
       npc.pathBlocked=true;return null;
     }
     if(entry){entry.routeFailure=null;entry.allowStaticRoute=false;}
@@ -2224,6 +2383,7 @@ export class RebuildWorldScene extends Phaser.Scene {
     canvas.addEventListener('pointerleave',()=>this.inspector?.leave(),{signal});
     this.input.on('wheel',(pointer,_objects,_dx,dy)=>this.setZoom(this.cameras.main.zoom*(dy>0?.9:1.11),pointer.x,pointer.y));
     this.input.keyboard?.on('keydown-C',()=>this.setCollisionVisible(!this.collisionVisible));
+    this.input.keyboard?.on('keydown-F4',event=>{event.preventDefault();this.setTrafficDebug(!this.trafficGraphics?.visible);});
     document.getElementById('toggle-meditation-debug')?.addEventListener('click',()=>{
       this.cultivation.debug=!this.cultivation.debug;
       this.worldPopulationToast(this.cultivation.debug?'Debug đả tọa · hồng: đầu · vàng: cổ · lam: thân · xanh: footprint':'Đã tắt debug đả tọa');
@@ -2243,6 +2403,9 @@ export class RebuildWorldScene extends Phaser.Scene {
     document.getElementById('toggle-ecology-debug')?.addEventListener('click',()=>{const panel=document.getElementById('ecology-debug');if(panel){panel.hidden=!panel.hidden;const section=panel.querySelector('section');section.hidden=panel.hidden;if(!panel.hidden)this.renderEcologyDebug()}});
   }
   update(time,delta){
+    if(this.trafficGraphics?.visible&&time>=(this.nextTrafficDebugAt??0)){
+      this.nextTrafficDebugAt=time+400;this.renderTrafficDebug();
+    }
     if(document.hidden)return;
     this.windClock+=Math.min(delta,60);this.updateWindFrames();
     const simulationStarted=performance.now();

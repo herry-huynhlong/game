@@ -47,7 +47,8 @@ export class WorldEntityInspector {
         <details data-abilities><summary>Kỹ năng</summary><dl data-skills></dl></details>
         <details data-overlap hidden><summary>Đối tượng tại điểm này</summary><div data-choices></div></details>
       </div>
-      <footer><button type="button" data-locate>Định vị trên bản đồ</button><button type="button" data-underground hidden>Quan sát bên trong</button></footer>`;
+      <footer><button type="button" data-locate>Định vị trên bản đồ</button><button type="button" data-underground hidden>Quan sát bên trong</button>
+      <button type="button" data-vein-management hidden>Quản lý linh mạch</button></footer>`;
     this.tooltip=document.createElement('div');
     this.tooltip.id='world-inspector-tooltip';
     this.tooltip.hidden=true;
@@ -59,8 +60,19 @@ export class WorldEntityInspector {
     this.panel.querySelector('[data-close]').onclick=()=>this.close();
     this.panel.querySelector('[data-locate]').onclick=()=>this.locate();
     this.undergroundButton=this.panel.querySelector('[data-underground]');
-    this.undergroundButton.onclick=()=>{const id=this.selected?.id;this.close();
-      if(BUILDING_INTERIORS.has(id))scene.weeklyAuction.observe();else scene.underground.view.show(id);};
+    this.veinManagement=this.panel.querySelector('[data-vein-management]');
+    this.undergroundButton.onclick=()=>{
+      const id=this.selected?.id,npc=scene.populationWorld.npcs.find(n=>n.id===scene.possessedNpcId);
+      if(BUILDING_INTERIORS.has(id)){this.close();scene.weeklyAuction.observe();return;}
+      if(npc){
+        if(scene.underground.enterPossessed(npc,scene.underground.sites.get(id)))this.close();
+      }else{this.close();scene.underground.view.show(id);}
+    };
+    this.veinManagement.onclick=()=>{
+      const npc=scene.populationWorld.npcs.find(n=>n.id===scene.possessedNpcId);
+      const site=scene.sectCampus.spiritVeins.sites.get(this.selected?.id);
+      if(!scene.civic.panel.show(npc,site))scene.worldPopulationToast('Hãy đưa NPC nhập thân đến gần cửa linh mạch.');
+    };
     this.panel.addEventListener('click',e=>{
       const button=e.target.closest('button[data-inspect]');
       if(!button)return;
@@ -258,9 +270,10 @@ export class WorldEntityInspector {
     this.panel.dataset.id=entry.id;
     this.panel.dataset.tone=String(info.tone||0);
         const interior=entry.kind==='building'&&BUILDING_INTERIORS.get(entry.id);
-    this.undergroundButton.textContent=interior?'Vào bên trong':'Quan sát bên trong';
+    this.undergroundButton.textContent=interior?'Vào bên trong':this.scene.possessedNpcId?'Vào linh mạch':'Quan sát bên trong';
     this.undergroundButton.hidden=!(interior?this.scene.underground?.sites.has(interior.siteId):
       ['ore','spiritVein'].includes(entry.kind)&&this.scene.underground?.sites.has(entry.id));
+    this.veinManagement.hidden=entry.kind!=='spiritVein'||!this.scene.possessedNpcId;
     this.panel.querySelector('canvas').hidden=!entry.sprite;
     const large=entry.kind==='fauna'&&entry.sprite?.texture.key.startsWith('monster-east-');
     this.panel.toggleAttribute('data-large-portrait',Boolean(large));

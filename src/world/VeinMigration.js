@@ -60,18 +60,12 @@ export function migrateVeins(world,primaryPoint){
   campus.veinMergeVersion=1;
 }
 
-export function normalizeTitles(sites,factions){
-  const titles=new Set();
-  const sects=new Set(factions.filter(f=>f.kind==='sect'||f.type==='sect'||f.id==='qingyun-sect').map(f=>f.id));
-  for(const site of sites){
-    const s=site.state;
-    s.controller??=s.owner??null;
-    if(s.owner&&sects.has(s.owner)){
-      const key=s.owner+':'+site.grade;
-      if(titles.has(key)){
-        (s.dispute??={claimants:[],opened:0}).claimants.push(s.owner);
-        s.owner=null;
-      }else titles.add(key);
-    }
+export function migrateVeinRights(campus,sites){
+  if((campus.veinRightsVersion??0)>=1)return false;
+  for(const {state} of sites){
+    if(!Object.hasOwn(state,'controller'))state.controller=state.owner??null;
+    state.claimHistory??=[];
   }
+  campus.veinRightsVersion=1;
+  return true;
 }

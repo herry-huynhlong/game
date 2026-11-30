@@ -1,4 +1,5 @@
-import {migrateVeins,normalizeTitles} from './VeinMigration.js';
+import {declareSilver} from '../dao/SilverLedger.ts';
+import {migrateVeins,migrateVeinRights} from './VeinMigration.js';
 import { EconomySystem } from '../dao/EconomySystem.ts';
 
 const grades=['Hạ phẩm','Trung phẩm','Thượng phẩm','Cực phẩm'];
@@ -24,7 +25,7 @@ export class SpiritVeins {
       this.sites.set(id,{id,point,grade,max,minutes,recovery,state,name:point.name,item:items[grade-1],
         quality:grades[grade-1],region:get('region'),guard:get('guard'),worth:worth[grade-1]});
     }
-    normalizeTitles(this.sites.values(),campus.world.factions);
+    migrateVeinRights(campus.state,this.sites.values());
   }
 
   guard(site){
@@ -125,7 +126,9 @@ export class SpiritVeins {
   settle(q){
     const site=this.sites.get(q.veinId);
     if(!site||!EconomySystem.remove(this.campus.vault.treasury,site.item,q.quantity))return;
-    this.campus.vault.wealth+=q.quantity*site.worth;
+    const proceeds=q.quantity*site.worth;
+    this.campus.vault.wealth+=proceeds;
+    declareSilver(this.campus.world,'faction:'+this.campus.vault.id,proceeds,'Quy đổi linh khoáng ở tông môn',site.item);
     site.state.nextOrderAt=this.campus.now()+360;
   }
 }

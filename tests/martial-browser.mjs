@@ -6,6 +6,10 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {captureCommerce} from './commerce-browser.mjs';
 import {captureBalance} from './combat-balance-browser.mjs';
+import {captureVeinCultivation} from './vein-cultivation-browser.mjs';
+import {captureLivingIntelligence} from './living-intelligence-browser.mjs';
+import {captureSinhDien} from './sinh-dien-browser.mjs';
+import {captureNpcTraffic} from './npc-traffic-browser.mjs';
 
 const origin=process.env.GAME_TEST_ORIGIN ?? 'http://127.0.0.1:5183';
 const port=Number(process.env.PERF_DEBUG_PORT??9477);
@@ -52,9 +56,11 @@ try {
   const evalScene=code=>run(`(()=>{${scene}${code}})()`);
   await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('HeapProfiler.enable');
   await send('Network.setCacheDisabled',{cacheDisabled:true});
+  const seed=process.env.SIM_SEED??'2d36bc60-3269-4fe4-877b-0cea1df03455';
+  assert.match(seed,/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
   await send('Page.addScriptToEvaluateOnNewDocument',{source:`
     (()=>{const uuid=crypto.randomUUID?.bind(crypto);
-    if(uuid){let first=true;crypto.randomUUID=()=>{if(first){first=false;return '2d36bc60-3269-4fe4-877b-0cea1df03455'}return uuid()}}})();
+    if(uuid){let first=true;crypto.randomUUID=()=>{if(first){first=false;return ${JSON.stringify(seed)}}return uuid()}}})();
   `});
   const visit=async(path,expression)=>{
     await send('Page.navigate',{url:origin+path});
@@ -66,7 +72,15 @@ try {
     await writeFile(join(output,name+'.png'),Buffer.from(image.data,'base64'));
   };
   const ready="Boolean(window.__worldRebuild?.ready())";
-  if(process.argv.includes('--balance')){
+  if(process.argv.includes('--npc-traffic')){
+    await captureNpcTraffic({send,evalScene,visit,ready,errors,failed});
+  }else if(process.argv.includes('--sinh-dien')){
+    await captureSinhDien({send,evalScene,visit,ready,errors,failed});
+  }else if(process.argv.includes('--living-intelligence')){
+    await captureLivingIntelligence({send,evalScene,visit,ready,errors,failed});
+  }else if(process.argv.includes('--vein-cultivation')){
+    await captureVeinCultivation({send,evalScene,visit,ready,errors,failed});
+  }else if(process.argv.includes('--balance')){
     await captureBalance({send,evalScene,visit,ready,errors,failed});
   }else if(process.argv.includes('--commerce')){
     await captureCommerce({send,evalScene,visit,ready,errors,failed});

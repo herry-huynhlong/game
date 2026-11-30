@@ -287,6 +287,12 @@ export async function captureCommerce({send,evalScene,visit,ready,errors,failed}
   assert.equal(arrival.rich,'van-bao-auction',JSON.stringify(arrival));
   assert.ok(arrival.moved>5&&arrival.seated,JSON.stringify(arrival));
   assert.equal(arrival.richPosition.floor,1,JSON.stringify(arrival));
+  const readyForBid=await ev(`
+    const guests=${JSON.stringify([preparation.exactly,preparation.rich])}.map(n);
+    for(let step=0;step<80&&!guests.every(n=>n.underground?.auctionSeated);step++)for(const person of guests)a.inside(person);
+    return guests.every(n=>n.underground?.auctionSeated);
+  `);
+  assert.ok(readyForBid,'Hai khách phải tới đúng ghế trước khi bắt đầu trả giá.');
   await screenshot('van-bao-08-khach-ngoi-trong-chinh-sanh');
   await ev(`
     a.observe(1);
@@ -297,7 +303,7 @@ export async function captureCommerce({send,evalScene,visit,ready,errors,failed}
   await ev("a.observe();return true;");
   const bid=await ev(`
     const ids=${JSON.stringify([preparation.seller,preparation.exactly,preparation.rich])};
-    const coins=()=>ids.reduce((sum,id)=>sum+n(id).spiritStones,0)+a.state.treasury+(a.activeLot?.escrow?.price??0);
+    const coins=()=>ids.reduce((sum,id)=>sum+n(id).spiritStones,0)+a.state.treasury+(a.activeLot?.escrow?.price??0)+(a.auctioneer?.spiritStones??0);
     calendar(7,540);
     const before=coins();
     for(let minute=600;minute<=605;minute++)calendar(7,minute);
@@ -316,7 +322,7 @@ export async function captureCommerce({send,evalScene,visit,ready,errors,failed}
     quiet();
     const ids=${JSON.stringify([preparation.seller,preparation.exactly,preparation.rich])};
     const before=a.activeLot.escrow.price;
-    const coins=()=>ids.reduce((sum,id)=>sum+n(id).spiritStones,0)+a.state.treasury+(a.activeLot?.escrow?.price??0);
+    const coins=()=>ids.reduce((sum,id)=>sum+n(id).spiritStones,0)+a.state.treasury+(a.activeLot?.escrow?.price??0)+(a.auctioneer?.spiritStones??0);
     const hand=coins(),seller=n(ids[0]),income=seller.spiritStones;
     for(let minute=606;minute<=625;minute++)calendar(7,minute);
     const sold=a.state.lots.find(lot=>lot.instanceId===${JSON.stringify(preparation.soldId)});

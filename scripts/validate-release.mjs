@@ -76,6 +76,7 @@ const westernArt=['ancient-grove','habitat-accents','treasures','flower-forms','
 requireFile('monster-gallery.html','monster gallery source');
 requireFile('monster-movement.html','monster movement lab source');
 requireFile('combat-balance.html','combat balance lab source');
+requireFile('public/assets/npc/seated-legs.png','directional seated artwork');
 requireFile('public/assets/effects/flying-swords.png','flying sword sprites');
 const martialArt=['items/inventory-icons.png','items/martial-arms.png','items/martial-arms-back.png','items/martial-arms-before.png'];
 martialArt.push(...['cinematic.png','cinematic.json','gather.wav','chime.wav','seal.wav','flight.wav','strike.wav','return.wav'].map(file=>'van-kiem/'+file));
@@ -92,6 +93,7 @@ if (process.argv.includes('--dist')) {
   requireFile('dist/monster-gallery.html','built monster gallery');
   requireFile('dist/monster-movement.html','built monster movement lab');
   requireFile('dist/combat-balance.html','built combat balance lab');
+  requireFile('dist/assets/npc/seated-legs.png','built directional seated artwork');
   requireFile('dist/assets/effects/flying-swords.png','built flying sword sprites');
   for(const name of martialArt)requireFile('dist/assets/'+name,'built martial equipment art');
   for(const name of monsterFiles)requireFile('dist/assets/fauna/monster-v2/'+name+'.png','built monster sprite');

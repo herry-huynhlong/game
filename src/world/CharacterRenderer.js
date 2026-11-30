@@ -92,13 +92,14 @@ export class CharacterRenderer {
       if(sprite.visible!==visible)sprite.setVisible(visible);
     };
     const meditation=this.meditation;
-    if(meditation?.amount>.20&&!riding&&!flight&&!action&&!cinematic){
-      const stage=meditation.amount<.56?1:meditation.amount<.90?2:3;
-      const breath=stage===3&&Boolean(meditation.breath||meditation.shocked)?1:0;
-      const anchors=meditationAnchors(appearance,direction,stage,breath);
+    if(meditation?.amount>.10&&!riding&&!flight&&!action&&!cinematic){
+      const stage=Math.max(0,Math.min(7,Math.round(meditation.amount*7)));
+      const breath=stage===7&&Boolean(meditation.breath||meditation.shocked)?1:0;
+      const chair=Boolean(meditation.chair||meditation.gesture);
+      const anchors=meditationAnchors(appearance,direction,stage,breath,chair);
       this.meditationAnchors=anchors;
       const [x,y]=anchors.shift;
-      const texture=seatedTexture(layers.body.scene.textures,appearance,direction,stage,breath,meditation.gesture);
+      const texture=seatedTexture(layers.body.scene.textures,appearance,direction,stage,breath,meditation.gesture,chair);
       if(!this.seated){
         this.seated=layers.body.scene.add.image(-32,-93,texture).setOrigin(0);
         this.root.add(this.seated);

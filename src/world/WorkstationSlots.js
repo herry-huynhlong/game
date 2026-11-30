@@ -6,9 +6,10 @@ for(const radius of [24,45,66])for(let i=0;i<8;i++){
 }
 
 export class WorkstationSlots {
-  constructor(open,reachable){
+  constructor(open,reachable,accepts=()=>true){
     this.open=open;
     this.reachable=reachable;
+    this.accepts=accepts;
     this.claims=new Map();
   }
 
@@ -33,7 +34,7 @@ export class WorkstationSlots {
     for(let slot=0;slot<OFFSETS.length;slot++){
       if(retry&&slot===current?.slot)continue;
       const [dx,dy]=OFFSETS[slot], point={x:anchor.x+dx,y:anchor.y+dy};
-      if(nearby.some(p=>Math.hypot(p.x-point.x,p.y-point.y)<separation)||!this.open(npc,point.x,point.y)||!this.reachable(npc,point))continue;
+      if(!this.accepts(npc,point)||nearby.some(p=>Math.hypot(p.x-point.x,p.y-point.y)<separation)||!this.open(npc,point.x,point.y)||!this.reachable(npc,point))continue;
       const claim={...point,key,slot,npcId:npc.id,action:npc.goalAction,anchorX:anchor.x,anchorY:anchor.y,refuge:anchor.refuge??false};
       this.claims.set(npc.id,claim);
       return claim;

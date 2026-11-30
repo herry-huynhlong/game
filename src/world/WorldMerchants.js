@@ -8,6 +8,7 @@ import { itemPrices } from '../dao/SettlementSystem.ts';
 import { equipBestWeapon } from '../dao/GiftItemSystem.ts';
 import { livelihoodNeed } from '../dao/AutonomousNPCSystem.ts';
 import {martialStockOpen} from './MartialEconomy.js';
+import {acceptsShopItem,capacityFor,financeShop,migrateShopCapital,shopInventoryValue,supplierCredit,tradePerformance} from '../dao/ShopCapital.ts';
 
 const RANGE=64;
 const FACILITIES={'sect-dining-hall':'sect-food','sect-treasure-pavilion':'sect-market','city-food':'tavern-entrance','city-apothecary':'apothecary-entrance','city-forge':'forge-entrance','city-inn':'inn-entrance'};
@@ -23,6 +24,7 @@ const urgent=n=>n.goalAction==='fight'||n.goalAction==='flee'||n.skyStep||n.trib
 export class WorldMerchants {
   constructor(scene){
     this.scene=scene;this.world=scene.populationWorld;this.slots=new Map();this.shops=new Map();this.byOwner=new Map();
+    migrateShopCapital(this.world);
     for(const shop of this.world.shops){
       const owner=this.world.npcs.find(n=>n.id===shop.ownerId);
       if(!owner)continue;
@@ -103,16 +105,26 @@ export class WorldMerchants {
   }
   quote(npc,venue,side,itemId,count){
     if(!this.canTrade(npc,venue))return {ok:false,message:'Cần đứng gần thương nhân đang mở cửa, cùng phía với lối đi.'};
-    if(side==='sell'&&!martialStockOpen(venue.shop,itemId,count))return {ok:false,message:'Quầy không nhận mặt hàng này hoặc đã đầy.'};
-    return EconomySystem.quote(this.world,npc,venue.shop.id,itemId,side,count);
+    const result=EconomySystem.quote(this.world,npc,venue.shop.id,itemId,side,count);
+    if(!result.ok&&result.code==='wrong-goods'){
+      const known=[...this.shops.values()].find(v=>v!==venue&&v.shop.buyPrices[itemId]>0&&
+        acceptsShopItem(v.shop,itemId,ITEM_CATALOG[itemId]?.kind)&&
+        (npc.knowledge?.facts?.['shop:'+v.shop.id]||distance(npc,v.position)<240)&&martialStockOpen(v.shop,itemId,1));
+      if(known)result.message+=' Có thể hỏi '+known.shop.name+'.';
+    }
+    if(result.ok&&side==='sell'&&!martialStockOpen(venue.shop,itemId,count))
+      return {ok:false,code:'capacity',message:'Quầy đã đủ loại công pháp hoặc binh khí này.'};
+    return result;
   }
   execute(npc,venue,side,itemId,count,save=false){
     const q=this.quote(npc,venue,side,itemId,count);
-    if(!q.ok)return q;
+    if(!q.ok){if(q.code)EconomySystem.tradeFailed(this.world,q.code);return q;}
     const world=this.world,shop=venue.shop,city=world.factions.find(f=>f.id==='qingyun-city');
     const before=save?{
       stock:structuredClone(shop.stock),cash:shop.cash,inventory:structuredClone(npc.inventory),
       stones:npc.spiritStones,wealth:city?.wealth,records:[...world.economy.transactions],events:[...world.events],
+      business:structuredClone(shop.business),metrics:structuredClone(world.economy.businessMetrics),
+      weapon:npc.equippedWeapon,weaponInstance:npc.equippedWeaponInstance,
     }:null;
     const result=side==='buy'?EconomySystem.buyFromShop(world,npc,shop.id,itemId,count):
       EconomySystem.sellToShop(world,npc,shop.id,itemId,count);
@@ -122,8 +134,11 @@ export class WorldMerchants {
       shop.stock=before.stock;shop.cash=before.cash;npc.inventory=before.inventory;npc.spiritStones=before.stones;
       if(city)city.wealth=before.wealth;
       world.economy.transactions=before.records;world.events=before.events;
+      shop.business=before.business;world.economy.businessMetrics=before.metrics;
+      npc.equippedWeapon=before.weapon;npc.equippedWeaponInstance=before.weaponInstance;
       return {ok:false,message:'Bản lưu đã thay đổi. Giao dịch đã được hoàn tác.'};
     }
+    this.scene.livingKnowledge?.trade(npc,venue.shop,itemId,result.record.unitPrice);
     if(!save)this.scene.requestBackgroundSave();
     return result;
   }
@@ -161,7 +176,7 @@ export class WorldMerchants {
     const surplus=n.x>=0?sell(ALL_TREASURE_IDS,1):null;
     if(surplus)return {side:'sell',itemId:surplus[0],count:surplus[1],preferred:'city-apothecary',onlyPreferred:true};
     const sale=n.populationRole==='hunter'?sell(TROPHIES):
-      n.populationRole==='herb_gatherer'?sell(['spirit_herb'],1):
+      n.populationRole==='herb_gatherer'?sell(['spirit_herb'],n.herbSaleUntil>this.now()?0:1):
       n.profession==='nong_dan'?sell(['ration'],2):n.goalAction==='trade'?sell(['wood','iron_sword','qi_pill','spirit_herb']):null;
     if(sale)return {side:'sell',itemId:sale[0],count:sale[1],preferred:n.populationRole==='herb_gatherer'?'city-apothecary':'city-market'};
     if(n.populationRole==='hunter'&&!n.equippedWeapon&&!count('iron_sword')&&!count('iron_dao'))
@@ -172,19 +187,21 @@ export class WorldMerchants {
   }
   start(n,intent){
     if(!intent||n.minor||n.emigration||n.marketVisit||n.marketRetryAt>this.now()||urgent(n))return false;
-    const {side,itemId,count,preferred,onlyPreferred=false}=intent;
+    const {side,itemId,count,preferred,onlyPreferred=false,excluding}=intent;
     const meal=side==='buy'&&itemId==='ration'&&n.goalAction==='eat';
     const need=livelihoodNeed(n,this.world);
     if(!meal&&(need==='eat'||need==='rest'&&itemId!=='healing_pill'))return false;
     const options=[];
     for(const v of this.shops.values()){
-      if(v.owner===n||onlyPreferred&&v.shop.id!==preferred||!this.onDuty(v)||!this.scene.canReachPoint(n,v.position))continue;
-      if(side==='sell'&&!martialStockOpen(v.shop,itemId,count))continue;
+      if(v.shop.id===excluding||v.owner===n||onlyPreferred&&v.shop.id!==preferred||!this.onDuty(v)||!this.scene.canReachPoint(n,v.position))continue;
+      if(side==='sell'&&(!acceptsShopItem(v.shop,itemId,ITEM_CATALOG[itemId]?.kind)||!martialStockOpen(v.shop,itemId,1)))continue;
       const price=(side==='buy'?v.shop.sellPrices:v.shop.buyPrices)[itemId];
       if(!price)continue;
       const amount=Math.min(count,side==='buy'?Math.min(EconomySystem.count(v.shop.stock,itemId),Math.floor(n.spiritStones/price)):
-        Math.min(EconomySystem.sellable(this.world,n,itemId),Math.floor(v.shop.cash/price)));
-      if(amount>0)options.push({v,amount,rank:(v.shop.id===preferred?-600:0)+distance(n,v.position)+(side==='buy'?price:-price)*6});
+        Math.min(EconomySystem.sellable(this.world,n,itemId),Math.floor(v.shop.cash/price),capacityFor(v.shop,itemId)-EconomySystem.count(v.shop.stock,itemId)));
+      const failed=n.knowledge?.facts['shop-failure:'+v.shop.id+':'+itemId];
+      const recentFailure=failed&&this.now()-failed.seen<120?160:0;
+      if(amount>0)options.push({v,amount,rank:(v.shop.id===preferred?-600:0)+distance(n,v.position)+(side==='buy'?price:-price)*6+recentFailure});
     }
     const best=options.sort((a,b)=>a.rank-b.rank)[0];
     if(!best){n.marketRetryAt=this.now()+14;return false;}
@@ -275,25 +292,25 @@ export class WorldMerchants {
       if((shop.id==='city-apothecary'||shop.id==='sect-treasure-pavilion')&&this.now()>=(shop.nextTreasureBrewAt??0)){
         const ingredient=ALL_TREASURE_IDS.find(id=>EconomySystem.count(shop.stock,id)&&
           shop.sellPrices[treasureDefinition(id).medicine]>0&&EconomySystem.count(shop.stock,treasureDefinition(id).medicine)<2);
-        if(ingredient&&EconomySystem.remove(shop.stock,ingredient,1)){
+        if(ingredient){
           const def=treasureDefinition(ingredient);
-          EconomySystem.add(shop.stock,def.medicine,Math.ceil(def.grade/2));
+          EconomySystem.produceInShop(shop,[[ingredient,1]],def.medicine,Math.ceil(def.grade/2));
           shop.nextTreasureBrewAt=this.now()+100;
           this.scene.requestBackgroundSave();
         }
       }
       if(shop.id==='city-apothecary'&&this.serving(venue)&&shop.healingBrewDay!==day&&
-        EconomySystem.count(shop.stock,'healing_pill')<4&&EconomySystem.remove(shop.stock,'spirit_herb',2)){
-        EconomySystem.add(shop.stock,'healing_pill',1);shop.healingBrewDay=day;
+        EconomySystem.count(shop.stock,'healing_pill')<4&&EconomySystem.produceInShop(shop,[['spirit_herb',2]],'healing_pill')){
+        shop.healingBrewDay=day;
         this.scene.requestBackgroundSave();
       }
       if(shop.id==='city-apothecary'&&this.serving(venue)&&this.now()>=(shop.nextQiBrewAt??0)&&
         EconomySystem.count(shop.stock,'qi_pill')<3&&EconomySystem.count(shop.stock,'spirit_herb')>=4){
-        EconomySystem.remove(shop.stock,'spirit_herb',2);
-        EconomySystem.add(shop.stock,'qi_pill',1);shop.nextQiBrewAt=this.now()+90;
+        EconomySystem.produceInShop(shop,[['spirit_herb',2]],'qi_pill');shop.nextQiBrewAt=this.now()+90;
         this.scene.requestBackgroundSave();
       }
     }
+    this.businessTick();
     for(const n of npcs){
       if(!n.alive||n.underground||n.decisionSlot?.startsWith('civic:')||n.ascended||n.id===possessed||n.flight)continue;
       if(!n.marketVisit&&time>=(this.nextDecision?.get(n.id)??0)){
@@ -334,7 +351,64 @@ export class WorldMerchants {
       const result=this.execute(n,venue,visit.side,visit.itemId,visit.count);
       if(result.ok&&visit.side==='buy'&&ITEM_CATALOG[visit.itemId]?.kind==='weapon')equipBestWeapon(n);
       this.cancel(n,result.ok?'Đã giao dịch · rời quầy':result.message);
+      if(!result.ok&&['capital','capacity','wrong-goods','stock'].includes(result.code)){
+        this.scene.livingKnowledge?.failedTrade(n,venue.shop,visit.itemId,result.code);
+        n.marketRetryAt=0;
+        this.start(n,{...visit,preferred:null,excluding:visit.shopId});
+      }
     }
+  }
+  businessTick(){
+    const hour=Math.floor(this.now()/60);
+    if(this.businessHour===hour)return;
+    this.businessHour=hour;
+    const market=this.shops.get('city-market')?.shop;
+    if(!market)return;
+    let changed=false;
+    for(const venue of this.shops.values()){
+      const {owner,shop}=venue;
+      if(owner.alive&&!owner.ascended||!shop.business)continue;
+      const home=Object.values(this.world.populationLife?.households??{}).find(h=>h.inheritances?.[owner.id]);
+      const heir=this.scene.scheduler.byId.get(home?.inheritances[owner.id]?.heirId)?.npc;
+      shop.business.legalHolderId=heir?.id??home?.id??shop.business.legalHolderId;
+      const operator=[heir,...this.world.npcs].find(n=>n?.alive&&!n.minor&&!n.ascended&&!this.byOwner.has(n.id)&&
+        ['thuong_nhan','duoc_su','dan_su','tho_re'].includes(n.profession)&&
+        (n===heir||n.faction===owner.faction)&&this.scene.canReachPoint(n,venue.position));
+      if(!operator)continue;
+      this.byOwner.delete(owner.id);
+      venue.owner=operator;shop.ownerId=operator.id;this.byOwner.set(operator.id,venue);changed=true;
+    }
+    for(const id of ['city-market','city-apothecary','city-forge','city-food']){
+      const shop=this.shops.get(id)?.shop;
+      if(!shop)continue;
+      const drawn=financeShop(this.world,shop);
+      if(drawn){tradePerformance(this.world).capitalDrawn+=drawn;changed=true;}
+    }
+    if(hour%3===0){
+      const food=this.shops.get('city-food')?.shop;
+      if(food)for(const id of ['city-market','city-apothecary','city-forge']){
+        const recipient=this.shops.get(id)?.shop;
+        if(!recipient)continue;
+        const credit=supplierCredit(this.world,food,recipient);
+        if(credit>0)tradePerformance(this.world).capitalDrawn+=credit;
+        if(credit)changed=true;
+      }
+      for(const [id,items] of [['city-forge',['iron_ore','wood','wolf_pelt','wolf_fang']],['city-apothecary',['spirit_herb']],['city-food',['ration']]]){
+        const buyer=this.shops.get(id)?.shop;
+        if(!buyer)continue;
+        const item=items.find(id=>EconomySystem.count(market.stock,id)>=3&&EconomySystem.count(buyer.stock,id)<5);
+        if(!item)continue;
+        const price=(market.buyPrices[item]??0)+1;
+        if(EconomySystem.wholesale(this.world,market,buyer,item,2,price))changed=true;
+      }
+      const forge=this.shops.get('city-forge')?.shop;
+      const pelt=forge&&EconomySystem.count(forge.stock,'wolf_pelt')>0?'wolf_pelt':'wolf_fang';
+      if(forge&&EconomySystem.count(forge.stock,'iron_sword')<3&&this.serving(this.shops.get('city-forge'))&&
+        EconomySystem.produceInShop(forge,[['iron_ore',2],[pelt,1]],'iron_sword')){
+        changed=true;
+      }
+    }
+    if(changed)this.scene.requestBackgroundSave();
   }
   report(){
     return {shops:[...this.shops.values()].map(v=>({id:v.shop.id,owner:v.owner.id,position:v.position,
@@ -363,7 +437,8 @@ export class WorldMerchants {
         const multiple=stock<2?1.2:stock>=8?.82:1;
         // Use one rate for the city and enough spread to cover handling.
         shop.buyPrices[item]=Math.max(1,Math.round(base.buy*multiple));
-        const price=Math.max(Math.ceil(base.buy*1.2)+1,Math.round(base.sell*multiple),shop.buyPrices[item]+1);
+        const cost=stock>0?Math.ceil((shop.business?.inventoryCost[item]??0)/stock):0;
+        const price=Math.max(Math.ceil(base.buy*1.2)+1,Math.round(base.sell*multiple),shop.buyPrices[item]+1,cost+1);
         if(price!==shop.sellPrices[item]&&!change&&['spirit_herb','healing_pill','ration','iron_ore'].includes(item))
           change={item,price,previous:shop.sellPrices[item]};
         shop.sellPrices[item]=price;

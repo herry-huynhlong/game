@@ -19,6 +19,8 @@ export function groundFootprint(actor,mounted=false,seated=false) {
 
 const key=(x,y)=>Math.floor(x/CELL)+Math.floor(y/CELL)*16384;
 function intersection(a,x,y,b){
+  if(a.category===GROUND_NPC&&b.category===GROUND_NPC&&
+    (a.freeMeditation&&!b.seated||b.freeMeditation&&!a.seated))return 0;
   const w=(a.width+b.width)*.5-Math.abs(x-b.x);
   const h=(a.height+b.height)*.5-Math.abs(y-b.y);
   return w>.01&&h>.01?w*h:0;
@@ -48,6 +50,7 @@ export class GroundOccupancy {
         Object.assign(body,{mounted,seated,compact:compactFlower(actor),...groundFootprint(actor,mounted,seated)});
       }
       body.active=true;
+      body.freeMeditation=seated&&Boolean(actor.manualMeditation||actor.meditationSpot?.free);
       body.floor=actor.species==='eagle'&&actor.altitude>=12?2:actor.wallLevel??0;
       this.place(body,actor.x,actor.y);
       highest=Math.max(highest,body.radius);

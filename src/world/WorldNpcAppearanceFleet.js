@@ -104,16 +104,20 @@ export class WorldNpcAppearanceFleet {
       renderer.martialPose=cast&&{pose:cast.skill.delivery,phase:cast.phase,age:scene.martialCombat.clock-cast.at,
         cinema:scene.martialCombat.cinematicPose(cast)};
       const farming=npc.action==='work'&&npc.decisionSlot?.includes('farm')&&!moving;
+      const harvesting=!moving&&npc.action==='gather'&&npc.professionTask?.kind==='herb-gather'&&npc.professionTask.state==='working';
       const rhythm=Math.floor(time/135+npc.id.length)%6;
       const previousWork=renderer.workPose;
-      renderer.workPose=farming?farmStrokes[rhythm]:null;
+      renderer.workPose=harvesting?[
+        {x:2,y:1,bend:1},{x:5,y:8,bend:3},{x:10,y:13,bend:5},
+        {x:8,y:11,bend:4},{x:4,y:4,bend:2},{x:-1,y:-2,bend:0},
+      ][rhythm]:farming?farmStrokes[rhythm]:null;
       entry.elapsed+=dt;
       if(!possessed&&!step&&!cast&&!entry.hadCast&&!renderer.combat.action&&hadFlight===Boolean(flight)&&entry.elapsed<(flight?52:poseInterval)&&renderer.direction===direction&&renderer.motion===motion)continue;
       const distance=Math.hypot(actor.x-entry.x,actor.y-entry.y)/renderer.root.scaleX;
       renderer.advance(Math.min(160,entry.elapsed),motion,direction,Math.min(distance,18));
       if(flight||step||hadFlight||cast||entry.hadCast||previousWork&&!renderer.workPose)renderer.apply();
       entry.hadCast=Boolean(cast);
-      applyProfession(renderer,npc,farming?(npc.farmPose==='harvest'?13:npc.farmPose==='water'?14:11):null);
+      applyProfession(renderer,npc,harvesting?13:farming?(npc.farmPose==='harvest'?13:npc.farmPose==='water'?14:11):null);
       entry.x=actor.x;entry.y=actor.y;entry.elapsed=0;
     }
   }

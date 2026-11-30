@@ -166,6 +166,20 @@ export class MonsterVisuals{
         pose='windup';frame=clockFrame(now,80);lift=Math.round(Math.sin(now/38)*Math.min(4,left/210));
         if(now%230<120)spark(f.x+((frame-1)*13),f.y-7,7,.82);
       }
+      else if(['drink','feed','rest','cultivate'].includes(f.life?.activity)){
+        const elapsed=Math.max(0,now-f.life.started),activity=f.life.activity;
+        pose=activity==='cultivate'?'idle':'recover';
+        frame=activity==='rest'?Math.min(3,Math.floor(elapsed/130)):activity==='cultivate'?clockFrame(now,290):[1,2,3,2][clockFrame(now,170)];
+        lift=activity==='rest'?-Math.round(Math.min(5,elapsed/90)):[0,-2,-4,-2][frame];
+        if(activity==='drink'){
+          const a=f.life.target?.edge??f,phase=(elapsed%660)/660;
+          g.lineStyle(1,0x97e2d8,.72*(1-phase)).strokeEllipse(a.x,a.y,7+phase*17,3+phase*6);
+          if(elapsed%340<145)spark(a.x,a.y-4,7,.68);
+        }else if(activity==='feed'&&elapsed%430<155){
+          const dx=f.direction==='west'?-1:f.direction==='east'?1:0;
+          g.fillStyle(0xbdb16a,.75).fillRect(f.x+dx*12-1,f.y-5,3,2);
+        }else if(activity==='cultivate'&&elapsed%350<180)spark(f.x+Math.sin(elapsed/190)*10,f.y-7,6,.65);
+      }
       else if(f.state==='sleep'){frame=0;if(f.species==='boar'){pose='recover';frame=3;lift=-3;}}
       else if(['patrol','chase','retreat','return'].includes(f.state)&&s.faunaMotionStats?.get(f.id)?.moving){
         pose=east&&f.state==='chase'?'run':'move';
@@ -186,7 +200,7 @@ export class MonsterVisuals{
       if(!f.alive)continue;
       const buff=now<(f.armorUntil??0)||now<(f.buffUntil??0);
       const regionalTint=BASE_FAUNA_IDS.includes(f.species)?[0xc6edb5,0xd8b5a3,0xc9b4e5,0xd4bef5][f.realmIndex]??0xffffff:0xffffff;
-      const tint=buff?(f.species==='boar'?0xff9290:0xa4f0d4):f.state==='hit'?0xffd2bc:regionalTint;
+      const tint=buff?(f.species==='boar'?0xff9290:0xa4f0d4):f.state==='hit'?0xffd2bc:f.life?.evolved?0x98eee3:regionalTint;
       if(sprite.tint!==tint)sprite.setTint(tint);
       if(pose==='idle'&&f.species==='boar'&&frame===2&&!f.targetNpcId){
         const side=f.direction==='west'?-1:f.direction==='east'?1:0;

@@ -17,5 +17,9 @@
 | Kim Đan | 4 |
 | Nguyên Anh | 2 |
 | Hóa Thần | 0 |
+| Luyện Hư | 0 |
+| Hợp Thể | 0 |
+| Đại Thừa | 0 |
+| Độ Kiếp | 0 |
 
 Danh sách toàn bộ ID, cảnh giới, stats combat, chức vụ, xuất thân và vị trí nằm trong `roster.json`.

@@ -18,7 +18,8 @@ import { tickDuels } from './TreasureDuel';
 import { applyCultivationMandate, syncDestinyEvents } from './DestinySystem';
 import { discloseBoardSource } from './TreasureCausality';
 import { createNPCAIProfile } from './NPCAIIdentity';
-import { harvestHerbNode } from './EnvironmentalSystem';
+import { harvestHerbNode, SPIRIT_HERB } from './EnvironmentalSystem';
+import { learnFact } from './LivingKnowledge';
 
 const names=['Vân Du','Tống Thanh Hà','Mạc Tiểu Nhiên','Lục Trường Canh','Bạch Tố Tâm','Hàn Sơn','Diệp Linh Chi','Chu Mặc','Ninh Uyển','Phùng Đại Hải','Tần Vũ','Lâm Tiểu Ngư','Thẩm Dạ','Cố Minh Châu','Đường Kính','Liễu Như Yên','La Thất','Hứa An','Kỷ Vô Ưu','Tô Nguyệt','Trình Bá','Âu Dương Tĩnh','Mạnh Tiểu Thạch','Lý Hoài Cẩn','Yến Phi','Đào A Mộc'];
 const professions:NPCProfession[]=['tu_si','tu_si','tu_si','dan_su','thuong_nhan','duoc_su','ho_ve','nong_dan','tu_si','tho_re','tu_si','duoc_su','tu_si','dan_su','thuong_nhan','tu_si','ho_ve','nong_dan','tu_si','thuong_nhan','tho_re','tu_si','dan_thuong','duoc_su','tu_si','dan_thuong'];
@@ -150,6 +151,9 @@ function pickGoal(npc:SimNPC,minute:number,day:number,force=false,world?:DivineW
     }
   }
   if(npc.marketVisit||npc.decisionSlot?.startsWith('sect-campus:')||npc.decisionSlot?.startsWith('society:'))return;
+  if(npc.decisionSlot==='defend:fauna'&&npc.faunaHuntTargetId)return;
+  if(npc.decisionSlot==='profession:herb-scout'&&npc.herbSurvey&&npc.herbSurvey.until>at&&(!world||!professionInterrupted(npc,world)))return;
+  if(npc.herbSaleUntil&&npc.herbSaleUntil>at&&npc.goalAction==='trade'&&(!world||!professionInterrupted(npc,world)))return;
   if(npc.goalAction==='flee'&&at<(npc.faunaEvadeUntil??0))return;
   if(duty&&(npc.goalAction==='fight'||npc.goalAction==='flee')&&
     (npc.faunaHuntTargetId||npc.lawResponse||npc.decisionSlot?.startsWith('duel:')))return;
@@ -238,12 +242,23 @@ export function advanceNpcLifespans(world: DivineWorldSave) {
   return true;
 }
 
+export function npcCultivationRate(n:SimNPC,localQi=1){
+  const root=({metal:1.02,wood:1.08,water:1.05,fire:1.12,earth:.96} as Record<string,number>)[n.spiritualRoot]??1;
+  const ambition=1+(n.traits?.thamVong??35)/500, talent=.72+(n.talent??50)/180, diligence=.8+(n.traits?.hamHoc??45)/250;
+  const health=n.hp/Math.max(1,cultivationStats(n).hpMax);
+  const condition=Math.max(.4,Math.min(1,health/.65,1-Math.max(0,n.fatigue-50)*.01,1-Math.max(0,n.hunger-55)*.01));
+  const technique=techniqueEffects(n.technique,n.techniqueMastery[n.technique]).cultivationRate;
+  return .4*root*ambition*talent*diligence*technique*martialTrainingRate(n)*localQi*condition*
+    ((n.westPoison??0)>=45?.75:1)/(1+Math.max(0,n.realmIndex)*.08);
+}
+
 export class AutonomousNPCSystem {
   constructor(readonly npcs:SimNPC[],private readonly emit:(event:Omit<WorldEvent,'id'>)=>void,private readonly world?:DivineWorldSave,private readonly clearStrike?:(a:SimNPC,b:SimNPC)=>boolean,
     private readonly market?:(n:SimNPC,side:'buy'|'sell',shopId:string,itemId:TradeItemId,count:number)=>ReturnType<typeof EconomySystem.buyFromShop>,
     private readonly majorBreakthrough?:(npc:SimNPC)=>boolean,
     private readonly shopDuty?:(npc:SimNPC)=>ShopDuty|undefined,
-    private readonly guardRoutine?:(n:SimNPC)=>GuardRoutine|undefined){}
+    private readonly guardRoutine?:(n:SimNPC)=>GuardRoutine|undefined,
+    private readonly localQi?:(n:SimNPC)=>number){}
   private shopTrade(n:SimNPC,side:'buy'|'sell',shop:string,item:TradeItemId,count:number,day:number,minute:number){
     if(this.market)return this.market(n,side,shop,item,count);
     return side==='buy'?EconomySystem.buyFromShop(this.world!,n,shop,item,count,day,minute):
@@ -270,7 +285,7 @@ export class AutonomousNPCSystem {
   if(profession.action===action&&action!=='socialize')return profession.minutes;
   return action==='commission'?Infinity:action==='rest'?90:action==='cultivate'?60:action==='gather'?45:action==='farm'?90:action==='work'?75:action==='trade'?25:action==='eat'?10:action==='patrol'||action==='guard'?60:action==='socialize'?40:45}
   meditateAtRest(n:SimNPC,day:number,minute:number){
-    if(n.hp<cultivationStats(n).hpMax*.4||n.fatigue>=90||n.hunger>=85)return;
+    if(!n.manualMeditation&&(n.hp<cultivationStats(n).hpMax*.4||n.fatigue>=90||n.hunger>=85))return;
     n.actionCooldown=Math.max(0,n.actionCooldown-1);
     n.fatigue=Math.min(100,n.fatigue+.018);n.hunger=Math.min(100,n.hunger+.027);
     n.actionProgress++;
@@ -280,8 +295,10 @@ export class AutonomousNPCSystem {
   private perform(n:SimNPC,minutes:number,day:number,minute:number){if(n.action==='cultivate'){
     if(day*1440+minute<(n.meditationBlockedUntil??0))return;
     const stats=cultivationStats(n);
-    n.mp=Math.min(stats.mpMax,n.mp+stats.mpRegen*minutes/40);
-    const rootRate=({metal:1.02,wood:1.08,water:1.05,fire:1.12,earth:0.96} as Record<string,number>)[n.spiritualRoot]??1;const ambitious=1+(n.traits?.thamVong??35)/500;const talentRate=.72+(n.talent??50)/180;const diligence=.8+(n.traits?.hamHoc??45)/250;const rate=4*rootRate*ambitious*talentRate*diligence*techniqueEffects(n.technique,n.techniqueMastery[n.technique]).cultivationRate;const required=cultivationRequired(n.realmIndex,n.realmLevel);n.xp+=rate*martialTrainingRate(n)*minutes/10*((n.westPoison??0)>=45?.75:1);
+    const localQi=this.localQi?.(n)??1;
+    n.mp=Math.min(stats.mpMax,n.mp+stats.mpRegen*minutes/40*localQi);
+    const required=cultivationRequired(n.realmIndex,n.realmLevel);
+    n.xp+=npcCultivationRate(n,localQi)*minutes;
     if(advancesQiMinor(n)&&n.populationRole)this.advanceMinor(n,day,minute);
     else n.xp=Math.min(required,n.xp);
       if(n.populationRole&&addTechniquePractice(n,n.technique,minutes*.25)){
@@ -315,8 +332,9 @@ export class AutonomousNPCSystem {
     if(this.world&&n.populationRole==='tavern_staff'){
       const shop=this.world.shops.find(s=>s.id==='city-food'),pantry=this.world.factions.find(f=>f.id==='qingyun-village');
       const count=shop?Math.min(4,Math.max(0,20-EconomySystem.count(shop.stock,'ration'))):0;
-      if(shop&&pantry&&count>0&&EconomySystem.remove(pantry.treasury,'ration',count)){
-        EconomySystem.add(shop.stock,'ration',count);EconomySystem.payWage(this.world,n,'qingyun-city',2);
+      if(shop&&pantry&&count>0&&EconomySystem.buyProvisions(this.world,shop,pantry.id,
+        Math.min(count,Math.max(0,EconomySystem.count(pantry.treasury,'ration')-6)),3)){
+        EconomySystem.payWage(this.world,n,'qingyun-city',2);
         this.remember(n,day,'Chuyển '+count+' khẩu phần từ kho làng về tửu quán.','service');
         this.emit({day,minute,type:'npc-tavern-stock',actorId:n.id,description:n.name+' bổ sung '+count+' khẩu phần cho tửu quán.'});
       }
@@ -360,10 +378,24 @@ export class AutonomousNPCSystem {
       case 'trade':{const shopId=n.profession==='nong_dan'?'city-market':n.profession==='tho_re'?'city-forge':n.profession==='duoc_su'||n.profession==='dan_su'?'city-apothecary':'city-market';const shop=this.world?.shops.find(s=>s.id===shopId);let moved=0;
       if(this.world&&n.populationRole&&n.profession==='nong_dan'){
         const surplus=Math.max(0,EconomySystem.count(n.inventory,'ration')-1);
-        if(surplus&&EconomySystem.depositFaction(this.world,n,'qingyun-village','ration',surplus))this.emit({day,minute,type:'npc-provisions',actorId:n.id,description:n.name+' nhập '+surplus+' khẩu phần vào kho lương cộng đồng.'});
+        if(surplus&&EconomySystem.depositFaction(this.world,n,'qingyun-village','ration',surplus)){
+          const village=this.world.factions.find(f=>f.id==='qingyun-village');
+          const wage=Math.min(surplus*2,Math.max(0,(village?.wealth??0)-12));
+          const paid=wage>0&&EconomySystem.payWage(this.world,n,'qingyun-village',wage);
+          this.emit({day,minute,type:'npc-provisions',actorId:n.id,
+            description:n.name+' giao '+surplus+' khẩu phần vào kho lương'+(paid?' và nhận '+wage+' linh thạch.':'.')});
+        }
         break;
       }if(shop&&this.world){for(const item of ['ration','iron_sword','qi_pill','spirit_herb','wood','wolf_fang','wolf_pelt','boar_tusk','crimson_plate','toad_sac','jade_venom','demon_core','elite_beast_core'] as const){const count=Math.max(0,EconomySystem.count(n.inventory,item)-(n.populationRole&&item==='ration'?1:0));if(count>0){const sold=this.shopTrade(n,'sell',shop.id,item,count,day,minute);if(sold.ok&&!sold.internal){moved+=count;this.emit({day,minute,type:'npc-sale',actorId:n.id,description:`${n.name} bán ${count} ${item} cho ${shop.name}.`})}}}const now=day*1440+minute;const newShopTrade=this.world.economy.transactions.some(t=>t.shopId===shop.id&&t.day*1440+t.minute>(n.lastTradeAt??-1));if(n.profession==='thuong_nhan'&&newShopTrade&&EconomySystem.payShopOwner(shop,n,4))n.lastTradeAt=now}if(moved)this.remember(n,day,`Bán ${moved} sản phẩm; tiền được cộng vào túi thật.`,'trade');else if(n.profession==='thuong_nhan')this.remember(n,day,'Trực quầy tại chợ; cửa hàng chỉ bán từ lượng tồn hiện có.','trade');break}
       case 'gather':{if(this.world){if(n.populationRole==='herb_gatherer'){const nodeId=n.assignedResourceNodeId,node=nodeId?this.world.environment?.resourceNodes?.find(x=>x.id===nodeId):undefined,eventId=node?`herb-harvest:regrowth:${this.world.worldId}:${node.id}:${(node.harvestCount??0)+1}`:'';const harvested=nodeId?harvestHerbNode(this.world,nodeId,n.id,eventId):null;if(harvested){this.remember(n,day,'Hái 1 linh thảo từ node hữu hạn; lượng node đã giảm và vật phẩm được thêm vào túi.','gather');this.emit({day,minute,type:'herb-node-harvest',actorId:n.id,targetId:nodeId,description:`${n.name} hái 1 linh thảo tại ${nodeId}; còn ${harvested.after}.`})}else this.remember(n,day,'Không thu hoạch được: node cạn, bị người khác giữ hoặc reservation không còn hợp lệ.','gather');n.assignedResourceNodeId=undefined;n.professionTask=undefined;n.decisionSlot=undefined;
+      if(harvested&&n.knowledge){
+        const node=harvested.node,now=day*1440+minute;
+        learnFact(n,'herb:'+node.id,{field:'herbs',label:node.amount?'Linh thảo':'Linh thảo đang mọc lại',
+          seen:now,source:'harvest',confidence:97,point:{x:node.x,y:node.y},
+          availableAt:node.amount?now:(node.nextGrowthAt??now+SPIRIT_HERB.regrowthMinutes),danger:node.danger});
+        n.herbSaleUntil=now+180;n.goalAction='trade';n.actionProgress=0;
+        n.shortGoal='Mang linh thảo đến quầy dược liệu';n.decisionSlot='profession:herb-sale';return true;
+      }
       if(harvested&&EconomySystem.count(n.inventory,'spirit_herb')>=2){
         n.goalAction='work';n.actionProgress=0;n.shortGoal='Mang linh thảo về hiệu thuốc luyện đan';n.decisionSlot=day+':herb-craft';return true;
       }

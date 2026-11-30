@@ -3,6 +3,7 @@ import { ITEM_CATALOG } from '../dao/ItemCatalog.ts';
 import { EconomySystem } from '../dao/EconomySystem.ts';
 import { makeItemIcon,itemQualities } from './ResidentInventory.js';
 import { martialShopLabel } from './MartialEconomy.js';
+import {acceptsShopItem,shopCategoryNames} from '../dao/ShopCapital.ts';
 
 export class MerchantPanel {
   constructor(scene){
@@ -52,7 +53,8 @@ export class MerchantPanel {
     const portrait=this.scene.residentProfile.portraits.get(venue.owner),img=this.dialog.querySelector('img');
     if(portrait)img.src=portrait;else img.removeAttribute('src');
     this.dialog.querySelector('h2').textContent=[venue.shop.name,martialShopLabel(venue.shop.id)].filter(Boolean).join(' · ');
-    this.dialog.querySelector('[data-merchant]').textContent=venue.owner.name+' · '+this.scene.npcRoleTitle(venue.owner)+' · Đang mở cửa';
+    this.dialog.querySelector('[data-merchant]').textContent=[venue.owner.name,shopCategoryNames[venue.shop.business?.category],
+      'Đang mở cửa'].filter(Boolean).join(' · ');
     this.dialog.querySelector('[data-message]').textContent='';
     this.render();this.prompt.hidden=true;this.dialog.showModal();
   }
@@ -75,15 +77,16 @@ export class MerchantPanel {
     return rows.map(row=>{
       const item=ITEM_CATALOG[row.itemId];
       const count=this.side==='buy'?row.count:EconomySystem.sellable(this.scene.populationWorld,npc,row.itemId);
-      const price=(this.side==='buy'?shop.sellPrices:shop.buyPrices)[row.itemId];
+      const price=(this.side==='buy'?shop.sellPrices:shop.buyPrices)[row.itemId]??0;
       return {item,count,price};
-    }).filter(row=>row.item&&row.count>0&&row.price>0);
+    }).filter(row=>row.item&&row.count>0&&(this.side==='sell'||row.price>0));
   }
   render(){
     const npc=this.actor();if(!npc||!this.venue)return;
     const rows=this.rows(npc);
     const signature=JSON.stringify([this.side,rows.map(({item,count,price})=>[item.id,count,price]),this.selected]);
-    const wallet=this.dialog.querySelector('[data-wallet]'),value=npc.spiritStones+' linh thạch';
+    const {shop}=this.venue;
+    const wallet=this.dialog.querySelector('[data-wallet]'),value='Ví của bạn '+npc.spiritStones+' · Vốn quầy '+shop.cash+' linh thạch';
     if(wallet.textContent!==value)wallet.textContent=value;
     for(const button of this.dialog.querySelectorAll('[data-side]'))button.setAttribute('aria-pressed',String(button.dataset.side===this.side));
     if(signature!==this.signature){
@@ -94,7 +97,9 @@ export class MerchantPanel {
         const button=document.createElement('button');button.type='button';button.className='trade-row';button.dataset.item=item.id;
         button.setAttribute('aria-pressed',String(this.selected===item.id));
         const copy=document.createElement('span'),name=document.createElement('b'),detail=document.createElement('small'),description=document.createElement('small');
-        name.textContent=item.name;detail.textContent=itemQualities[item.quality]+' · '+count+' món · '+price+' linh thạch / món';description.textContent=item.description;
+        const accepted=price>0&&(this.side==='buy'||acceptsShopItem(shop,item.id,item.kind));
+        name.textContent=item.name;detail.textContent=itemQualities[item.quality]+' · '+count+' món · '+(accepted?price+' linh thạch / món':'Quầy không thu mua');
+        description.textContent=item.description;
         copy.append(name,detail,description);
         button.append(makeItemIcon(item.id),copy);button.onclick=()=>{this.selected=item.id;this.amount.value='1';this.render();};
         this.list.append(button);

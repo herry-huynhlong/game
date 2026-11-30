@@ -5,6 +5,7 @@ import {REALMS} from '../systems/RealmConfig.ts';
 import {commerceProduct} from './CommerceCatalog.js';
 import {opportunityForms} from './HeavenOpportunities.js';
 import {makeItemIcon} from './ResidentInventory.js';
+import {mountSilverAudit} from './SilverAuditPanel.js';
 
 const icon = id => {
   const arm=commerceProduct(id)?.arm;
@@ -33,17 +34,22 @@ export function mountHeavenShop(scene) {
   scene.openNpcGift = id => { if (scene.possessedNpcId) return; recipientId = id; lockedRecipient = true; tab = 'gift'; panel.hidden = false; panel.querySelector('[role=status]').textContent = ''; render(); };
   scene.closeNpcGift = () => { if (lockedRecipient) panel.hidden = true; };
   scene.refreshHeavenWallet = () => {
-    if (!panel.hidden && panel.dataset.power !== String(world.heaven.divinePower)) render();
+    if (!panel.hidden && tab!=='silver' && panel.dataset.power !== String(world.heaven.divinePower)) render();
   };
   const render = () => {
     panel.dataset.power = String(world.heaven.divinePower);
     const recipient = world.npcs.find(n => n.id === recipientId);
-    panel.querySelector('header b').textContent = tab === 'gift' ? 'Ban cơ duyên — ' + (recipient?.name ?? 'Chọn cư dân') : 'Thiên Đạo Thương Điếm';
+    panel.querySelector('header b').textContent = tab==='silver'?'Thiên Hạ Tài Vận':tab === 'gift' ? 'Ban cơ duyên — ' + (recipient?.name ?? 'Chọn cư dân') : 'Thiên Đạo Thương Điếm';
     panel.querySelector('[data-heaven-power]').textContent = Math.floor(world.heaven.divinePower) + ' Thần Lực';
     const list = panel.querySelector('[data-heaven-list]');
     list.replaceChildren();
     for (const button of panel.querySelectorAll('[data-heaven-tab]')) {
       button.setAttribute('aria-pressed', String(button.dataset.heavenTab === tab));
+    }
+    if(tab==='silver'){
+      const refresh=document.createElement('button');
+      refresh.type='button';refresh.textContent='Cập nhật sổ cái';refresh.onclick=render;list.append(refresh);
+      mountSilverAudit(world,list);return;
     }
     const records = shopLedger(world).filter(row => row.owner === 'heaven');
     const showResult=result=>{panel.querySelector('[role=status]').textContent=result.message;render();};

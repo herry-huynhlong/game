@@ -48,18 +48,19 @@ const collar={
 };
 const directions=['down','up','left','right'];
 
-export function meditationAnchors(look,direction,stage,breath=0){
+export function meditationAnchors(look,direction,stage,breath=0,chair=false){
   const index=Math.max(0,directions.indexOf(direction)),side=index>=2;
   const source=collar[rigFor(look)][index];
   const center=side?index===2?29:35:32;
-  const top=stage===1?Math.round((source[1]+59)*.5):stage===2?54:59;
+  const rest=chair?Math.max(39,Math.min(46,source[1]+15)):Math.max(43,Math.min(51,source[1]+20));
+  const top=Math.round(source[1]+(rest-source[1])*Math.min(1,stage/7));
   const neck=[center,top+breath];
   return {source,neck,body:[center,top+breath+7],shift:[neck[0]-source[0],neck[1]-source[1]],torsoLift:59-neck[1]};
 }
 
-export function seatedTexture(textures,look,direction,stage,breath,gesture){
+export function seatedTexture(textures,look,direction,stage,breath,gesture,chair=false){
   const side=direction==='left'||direction==='right',back=direction==='up';
-  const social=stage===3&&Boolean(gesture), lifted=social&&['lift','sip','eat','talk'].includes(gesture);
+  const social=chair||stage===7&&Boolean(gesture), lifted=social&&['lift','sip','eat','talk'].includes(gesture);
   const key=['seated',look.outfit,look.outfitColor,look.bodyType,direction,stage,breath,social?(lifted?gesture:'chair'):'ground'].join('-');
   if(textures.exists(key))return key;
   const canvas=textures.createCanvas(key,64,96),ctx=canvas.getContext();
@@ -69,8 +70,8 @@ export function seatedTexture(textures,look,direction,stage,breath,gesture){
   const outline='#202329',skin='#d7a789',skinLit='#efc6a2';
   const sign=direction==='left'?-1:1;
   const xShift=side?sign*3:0;
-  const drop=meditationAnchors(look,direction,stage,breath).torsoLift;
-  const kneeRise=stage===1?8:stage===2?4:0;
+  const drop=meditationAnchors(look,direction,stage,breath,social).torsoLift;
+  const kneeRise=Math.round(8*(1-stage/7)),fold=Math.round(stage/2);
   const p=(color,coords)=>pixels(ctx,color,coords.map(([x,y])=>[x+xShift,y]));
   if(social){
     p(outline,[[19,78],[45,78],[45,85],[42,91],[45,92],[45,95],[34,95],[32,85],[29,86],[27,95],[18,95],[17,92],[22,89]]);
@@ -78,13 +79,26 @@ export function seatedTexture(textures,look,direction,stage,breath,gesture){
     p(shade,[[33,79],[43,78],[43,84],[40,91],[35,91],[34,85]]);
     p(lit,[[21,82],[27,81],[26,87],[23,88]]);
     p('#a97c56',[[14,85],[20,85],[19,88],[14,88]]);
+  }else if(textures.exists('seated-legs')){
+    const atlas=textures.get('seated-legs').get(directions.indexOf(direction)*8+stage);
+    ctx.drawImage(atlas.source.image,atlas.cutX,atlas.cutY,atlas.cutWidth,atlas.cutHeight,0,0,64,96);
+    const bitmap=ctx.getImageData(0,0,64,96);
+    const shades=[outline,shade,cloth,lit,inner].map(hex=>Number.parseInt(hex.slice(1),16));
+    const data=bitmap.data;
+    for(let i=0;i<data.length;i+=4){
+      if(!data[i+3]||data[i]!==data[i+1]||data[i]!==data[i+2])continue;
+      const rgb=shades[[32,64,96,128,160].indexOf(data[i])];
+      if(rgb===undefined)continue;
+      data[i]=rgb>>16;data[i+1]=rgb>>8&255;data[i+2]=rgb&255;
+    }
+    ctx.putImageData(bitmap,0,0);
   }else{
   p('#1c3030',[[10,90],[18,87],[43,87],[53,90],[49,94],[20,94]]);
-  p(outline,[[12-stage,82],[20,76-kneeRise],[29,75],[34,77],[43,76-kneeRise],[52+stage,82],[54+stage,89],[49,93],[17,93],[10-stage,89]]);
-  p(shade,[[13-stage,84],[20,77-kneeRise],[31,79],[37,78],[43,78-kneeRise],[52+stage,84],[49,91],[18,91]]);
-  p(cloth,[[13-stage,84],[20,78-kneeRise],[29,79],[35,84],[26,89],[15,88]]);
-  p(lit,[[14-stage,84],[20,79-kneeRise],[28,81],[23,82],[19,86],[15,86]]);
-  p(cloth,[[30,87],[41,79-kneeRise],[45,79-kneeRise],[51+stage,84],[47,89],[39,91],[25,91]]);
+  p(outline,[[12-fold,82],[20,76-kneeRise],[29,75],[34,77],[43,76-kneeRise],[52+fold,82],[54+fold,89],[49,93],[17,93],[10-fold,89]]);
+  p(shade,[[13-fold,84],[20,77-kneeRise],[31,79],[37,78],[43,78-kneeRise],[52+fold,84],[49,91],[18,91]]);
+  p(cloth,[[13-fold,84],[20,78-kneeRise],[29,79],[35,84],[26,89],[15,88]]);
+  p(lit,[[14-fold,84],[20,79-kneeRise],[28,81],[23,82],[19,86],[15,86]]);
+  p(cloth,[[30,87],[41,79-kneeRise],[45,79-kneeRise],[51+fold,84],[47,89],[39,91],[25,91]]);
   p(lit,[[34,85],[42,80-kneeRise],[46,82],[40,84],[38,87],[31,88]]);
   if(!back)p(outline,[[23,86],[30,86],[33,88],[30,90],[22,90],[19,89]]);
   }

@@ -65,7 +65,7 @@ try {
 
   const ready="Boolean(window.__worldRebuild?.ready())";
 
-  await visit('/?testMode=1',ready);
+  await visit('/?testMode=1&populationTest=108',ready);
   const contracts=await evalScene(`
     const c=s.civic,u=s.underground,w=s.populationWorld;
     w.clock.paused=true;w.clock.minute=605;
@@ -73,19 +73,22 @@ try {
     const site=c.veins.sites.get('outer-mist'),a=w.npcs.find(n=>n.populationRole==='independent_cultivator');
     const b=w.npcs.find(n=>n.populationRole==='commoner'&&n!==a);
     const pawn=(n,p)=>{Object.assign(n,{x:p.x,y:p.y,alive:true,ascended:false,wallLevel:0,flight:null,skyStep:null,tribulation:null,convalescence:null,
-      hunger:1,fatigue:0,hp:900,mp:900,goalAction:'idle',decisionSlot:undefined,marketVisit:null,lawResponse:null,
+      hunger:1,fatigue:0,hp:1600,mp:900,goalAction:'idle',decisionSlot:undefined,marketVisit:null,lawResponse:null,
       spiritStones:40,realmIndex:1,realmLevel:4,manualMeditation:false});
       s.npcSprites.get(n.id).setPosition(n.x,n.y);
     };
     pawn(a,site.point);pawn(b,{x:site.point.x+18,y:site.point.y});
     site.state.discovered=true;
-    b.aiProfile.axes.courage=90;
+    b.aiProfile.axes.courage=90;b.relationships[a.id]=0;b.minor=false;
     s.syncGroundOccupancy();
     const claim=c.claim(a,site),balance=a.spiritStones,amount=site.state.amount;
     const low=c.offer(a,site,{mode:'wage',price:1,quantity:4});
     const refusal=!c.accept(b,low);
     c.cancelContract(low,'Đối chiếu lương thấp');
     const contract=c.offer(a,site,{mode:'wage',price:10,quantity:2});
+    const eligibility={busy:c.busy(b),route:s.canReachPoint(b,site.point),rate:c.expectedRate(contract,site),
+      age:b.age,role:b.populationRole,hp:b.hp,hunger:b.hunger,fatigue:b.fatigue,decision:b.decisionSlot,
+      expedition:!!s.expeditions.of(b),venue:!!s.society.visits[b.id],underground:!!b.underground};
     const accepted=c.accept(b,contract),before=b.spiritStones;
     c.tickContracts();
     const underground=b.underground?.job?.id;
@@ -98,7 +101,7 @@ try {
     const paid=c.settle(b,contract),repeated=c.settle(b,contract);
     window.civicLabor={a,b,site,contract};
     s.inspector.select({kind:'spiritVein',id:site.id});
-    return {claim,old,refusal,accepted,underground,arrivedAbove,target,carried,beforeDelivery,paid,repeated,amount,remaining:site.state.amount,
+    return {claim,old,refusal,accepted,eligibility,underground,arrivedAbove,target,carried,beforeDelivery,paid,repeated,amount,remaining:site.state.amount,
       held:a.inventory.find(row=>row.itemId===site.item)?.count??0,payment:b.spiritStones-before,employerCost:balance-a.spiritStones};
   `);
   assert.deepEqual(contracts.old,[['sect-jade',1,92]]);
@@ -156,7 +159,7 @@ try {
   const outcome=await evalScene(`
     const c=s.civic,w=s.populationWorld,e=s.expeditions,{row,bad,victim,far,balance,offsets}=window.civicLaw;
     const crew=w.npcs.filter(n=>n.populationRole==='independent_cultivator'&&n!==bad&&n!==far&&n.id!==window.civicLabor.a.id).slice(0,3);
-    crew.forEach((n,i)=>{Object.assign(n,offsets[4+i],{realmIndex:3,realmLevel:5,hunger:0,fatigue:0,hp:900,mp:900,wallLevel:0,
+    crew.forEach((n,i)=>{Object.assign(n,offsets[4+i],{realmIndex:3,realmLevel:5,hunger:0,fatigue:0,hp:12000,mp:900,wallLevel:0,
       flight:null,skyStep:null,tribulation:null,decisionSlot:undefined,goalAction:'idle',marketVisit:null});
       s.npcSprites.get(n.id).setPosition(n.x,n.y);});
     const social=s.society.social;
@@ -202,7 +205,7 @@ try {
   assert.equal(outcome.cityCost,outcome.paid);
   assert.equal(outcome.population,108);
   await shot('03-sau-giai-cuu');
-  await visit('/?testMode=1',ready);
+  await visit('/?testMode=1&populationTest=108',ready);
   const reloaded=await evalScene(`
     const c=s.civic,row=c.state.cases['controlled-rescue'],site=c.veins.sites.get('outer-mist');
     return {case:row?.state,paid:row?.warrant?.status,owner:site.state.owner,completed:c.contracts.filter(row=>row.status==='completed').length,

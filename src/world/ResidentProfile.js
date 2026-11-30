@@ -1,6 +1,7 @@
 import {familyFor,familyOfOrigin,VOCATIONS} from './PopulationLife.js';
 import './resident-profile.css';
 import { advancesQiMinor, cultivationBreakdown, cultivationStats, cultivationView } from '../systems/CultivationSystem.ts';
+import {knowledgeFor,knowledgeFields,knowledgeLevel,knowledgeNames} from '../dao/LivingKnowledge.ts';
 import { formatRealm, realmPosition, REALMS } from '../systems/RealmConfig.ts';
 import { flightEligibility, meetsFlightRealm, FLIGHT_REASONS } from './FlyingSword.js';
 import { ResidentPortraits } from './ResidentPortraits.js';
@@ -150,6 +151,8 @@ export class ResidentProfile {
           <details data-profile="biography"><summary>Lịch sử đời người và di sản</summary><p></p></details>
           <details data-profile="civic"><summary>Thiện ác và pháp lý</summary><p></p></details>
           <details data-profile="social"><summary>Sinh hoạt và bằng hữu</summary><div></div></details>
+          <details data-profile="knowledge"><summary>Kiến thức và ký ức</summary><p></p><p></p></details>
+          <details data-profile="aiTrace"><summary>Quyết định AI</summary><p></p></details>
         </div>
         <div class="resident-stats" data-sheet="cultivation" hidden>
           ${[['hp','Sinh lực'],['mp','Linh lực'],['xp','Tu vi']].map(([id,label])=>`
@@ -198,6 +201,22 @@ export class ResidentProfile {
     if(this.key!==npc.id+':'+Boolean(active))this.mount(npc,active);
     this.panel.hidden=false;
     const {scene,fields}=this;
+    if(fields.knowledge.open){
+      const brain=knowledgeFor(npc);
+      setText(fields.knowledge.children[1],knowledgeFields.map(key=>knowledgeNames[key]+
+        ' '+Math.floor(brain.general[key])+' · '+knowledgeLevel(brain.general[key])).join(' / '));
+      const known=Object.values(brain.facts).sort((a,b)=>b.seen-a.seen).slice(0,12);
+      setText(fields.knowledge.children[2],known.map(f=>f.label+' ('+Math.round(f.confidence)+'%)').join(' · ')||'Chưa ghi nhận.');
+    }
+    if(fields.aiTrace.open){
+      const trace=npc.threatDecision;
+      setText(fields.aiTrace.lastElementChild,[
+        'Hành động '+npc.action,'Mục tiêu '+(npc.shortGoal??''),'Đói '+Math.round(npc.hunger)+'%, mệt '+Math.round(npc.fatigue)+'%',
+        trace?'Lo sợ '+Math.round(trace.fear)+'% · nhận diện '+Math.round(trace.recognition)+'% · '+trace.reason:npc.aiDecision?.reason,
+        trace?.scores.map(s=>s.action+' '+Math.round(s.value)+(s.blocked?' ('+s.blocked+')':'')).join(' · ')||
+          npc.aiDecision?.scores?.map(s=>s.action+' '+Math.round(s.score)).join(' · '),
+      ].filter(Boolean).join(' / '));
+    }
     renderResidentInventory(scene,fields,npc,active);
     if(scene.martialEconomy)renderMartialProfile(scene,fields.martial,npc,active);
     const rig=scene.characterRigPreview?.npc===npc?scene.characterRigPreview:null;
@@ -312,16 +331,15 @@ export class ResidentProfile {
     this.meter('mp',npc.mp,stats?.mpMax);
     const cultivation=residentCultivation(npc);
     if(active){
-      const available=!npc.tribulation&&!npc.flight&&!npc.skyStep&&!(rig?.mount.attached||rig?.mount.locked);
-      fields.meditate.disabled=!available;
-      setText(fields.meditate,npc.manualMeditation?'Dừng đả tọa':'Đả tọa');
+      fields.meditate.title=npc.manualMeditation?'':scene.cultivation.manualReason(npc);
+      setText(fields.meditate,npc.manualMeditation?'Thu công':'Đả tọa');
     }
     if(cultivation){
       const {view,note,atLimit}=cultivation;
       const ratio=Math.min(100,Math.max(0,Math.floor(view.xp/view.required*100)));
       this.meter('xp',npc.xp,view.required,atLimit?`${integer(npc.xp)} · Tối đa`:`${integer(npc.xp)} / ${view.required} · ${ratio}%`);
       if(atLimit)this.meters.xp.hidden=true;
-      setText(fields.cultivation,note);
+      setText(fields.cultivation,active?scene.cultivation.status(npc):note);
     }else{
       this.meter('xp',undefined,undefined);
       setText(fields.cultivation,'Chưa có tiến độ tu luyện.');

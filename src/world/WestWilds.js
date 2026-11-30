@@ -1,6 +1,7 @@
 import { ITEM_CATALOG } from '../dao/ItemCatalog.ts';
 import { EconomySystem as Economy } from '../dao/EconomySystem.ts';
 import { cultivationStats } from '../systems/CultivationSystem.ts';
+import {knowledgeFor,learnFact} from '../dao/LivingKnowledge.ts';
 
 const itemDefinition=id=>ITEM_CATALOG[id];
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -52,6 +53,8 @@ export class WestWilds {
     const amount=node.grade>2?1:2;
     this.state.harvest[node.id]=this.now+node.regen;
     Economy.add(n.inventory,node.itemId,amount);
+    learnFact(n,'west-herb:'+node.id,{field:'herbs',label:itemDefinition(node.itemId).name,seen:this.now,source:'harvest',
+      confidence:96,point:{x:node.x,y:node.y},availableAt:this.state.harvest[node.id]});
     if(n.westJourney){n.westJourney.collected={itemId:node.itemId,amount};this.journal(n,`Thu hoạch ${itemDefinition(node.itemId).name} ×${amount}.`);}
     this.scene.requestBackgroundSave();
     return true;
@@ -121,8 +124,12 @@ export class WestWilds {
       if((minute<360||minute>1090)&&(n.aiProfile?.axes.courage??0)<68)continue;
       if((now+this.scene.stableHash(n.id))%61!==0)continue;
       const usedByOrder=this.scene.sectCampus.state.orders.find(o=>o.status==='active'&&o.westNode)?.westNode;
-      const candidates=this.nodes.filter(node=>node.id!==usedByOrder&&!claimed.has(node.id)&&this.ready(node)&&
-        this.allowed(n,this.regionAt(node.x))&&this.scene.canReachPoint(n,node));
+      const brain=knowledgeFor(n);
+      const candidates=this.nodes.filter(node=>{
+        const known=brain.facts['west-herb:'+node.id];
+        return known?.confidence>=42&&(known.availableAt??0)<=now&&now-known.seen<6500&&
+          node.id!==usedByOrder&&!claimed.has(node.id)&&this.allowed(n,this.regionAt(node.x))&&this.scene.canReachPoint(n,node);
+      });
       candidates.sort((a,b)=>b.grade-a.grade||distance(a,n)-distance(b,n));
       const node=candidates[0];if(!node)continue;
       if(node.zone==='west-poison'&&!count(n,'detox_pill')&&this.scene.merchants.start(n,{
@@ -182,6 +189,9 @@ export class WestWilds {
       else {
         if(!unsafe&&node&&this.ready(node)&&distance(n,node)>26){this.direct(n,node,'travel');return;}
         const collected=!unsafe&&this.harvest(n,node);
+        if(!collected&&!unsafe&&node&&distance(n,node)<=45)learnFact(n,'west-herb:'+node.id,{field:'herbs',
+          label:itemDefinition(node.itemId).name,seen:this.now,source:'visit',confidence:90,point:{x:node.x,y:node.y},
+          availableAt:this.state.harvest[node.id]??this.now+120});
         if(collected&&matching&&teammate.status==='outbound'&&distance(partner,node)<85&&e.collected.amount>1){
           Economy.remove(n.inventory,node.itemId,1);Economy.add(partner.inventory,node.itemId,1);e.collected.amount--;
           teammate.collected={itemId:node.itemId,amount:1};this.journal(partner,`Được chia ${itemDefinition(node.itemId).name} ×1.`);
